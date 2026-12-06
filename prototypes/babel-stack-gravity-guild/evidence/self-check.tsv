@@ -1,0 +1,49 @@
+time	2026-12-06 10:14:35
+keep	lines	0	pinned	0
+checklist	L1	unlisted	-	Look: flat-vector 2.5D skyline diorama at dusk, drawn as 2D layers with depth and parallax under a fixed tilted view that rises with the tower. Floors are blocky slabs with lit windows, each floor type with its own silhouette. Every figure is drawn in code: no emoji, no plain circles, no generated images. *(provisional)*	
+checklist	L2	unlisted	-	Palette: indigo dusk sky (background, narrow range) · warm amber windows and combo glow (player and reward) · stone-teal floors (ground) · coral red (danger and misses) · cream highlights. Shadows cooler, lights warmer. *(provisional)*	
+checklist	L3	unlisted	-	Signature: a lantern glow that ripples down the whole tower on a combo.	
+checklist	L4	unlisted	-	References: one-tap stackers (the drop verb only), Balatro (relic picks and counting-up scores), Thronefall (clean diorama).	
+checklist	L5	unlisted	-	View: 2.5D · Camera: fixed tilt, rising with the tower	
+checklist	F1	unlisted	-	One-tap swinging-block drop with offset, lean and sway physics	
+checklist	F2	unlisted	-	Perfect-snap combo: 40 ms hit-stop, climbing chime, glow ripple, score pops with a multiplier	
+checklist	F3	unlisted	-	3 lives, miss and topple rules, instant restart	
+checklist	F4	unlisted	-	Relic draft: pick 1 of 3 every 5 floors, about 10 rule-bending relics with flashy effects	
+checklist	F5	unlisted	-	Difficulty curve: the swing speeds up and the safe landing narrows with height	
+checklist	F6	unlisted	-	Best height kept between visits, shown beside the current height	
+checklist	F7	unlisted	-	Dusk skyline look with procedural chimes and sounds (Web Audio)	
+checklist	M1	unlisted	-	A block swings over a stone base and a hint reads "Tap to drop".	
+checklist	M2	unlisted	-	Floors 1–4 teach by doing: a near-centre landing snaps with hit-stop, the chime climbs one step per snap, and an off-centre landing makes the tower lean.	
+checklist	M3	unlisted	-	By 30 seconds the swing quickens and the tower sways.	
+checklist	M4	unlisted	-	At floor 5 the first relic draft opens: pick 1 of 3, such as "Wide Load: your next floor can't narrow".	
+checklist	M5	unlisted	-	The very next drop obeys it.	
+checklist	M6	unlisted	-	That is the first payoff, and where the arcade and relic halves meet.	
+checklist	M7	unlisted	-	*(provisional)*	
+checklist	C1	unlisted	-	Trouble starts around floors 8–10: the swing speeds up, the safe landing narrows, and the sway grows.	
+checklist	C2	unlisted	-	A block that misses costs 1 of 3 lives, and a toppled tower ends the run.	
+checklist	C3	unlisted	-	A loss shows your height, your best and your relics, and one tap restarts in under 2 seconds.	
+checklist	C4	unlisted	-	Later floors get harsher, and relics trade risk for reward.	
+checklist	C5	unlisted	-	*(provisional)*	
+browser	HeadlessChrome/158.0.0.0
+scene	play	0	title
+scene	play	1	play
+digits	log	26px "Trebuchet MS", "Segoe UI", system-ui, sans-serif	proportional	6.221
+digits	log	bold 68px "Trebuchet MS", "Segoe UI", system-ui, sans-serif	proportional	16.668
+digits	log	22px "Trebuchet MS", "Segoe UI", system-ui, sans-serif	proportional	5.264
+digits	log	bold 40px "Trebuchet MS", "Segoe UI", system-ui, sans-serif	proportional	9.805
+digits	log	bold 22px "Trebuchet MS", "Segoe UI", system-ui, sans-serif	proportional	5.393
+measure	step-time	play	0.022	1.600	286
+lane	play	stop	4.8	110
+uncaught	play	0
+text	play	canvas	29,23,96,38	27.0	9.68	inside	HEIGHT
+text	play	canvas	31,52,66,102	97.5	11.68	inside	1
+text	play	canvas	29,124,103,142	31.5	5.26	inside	BEST 1
+text	play	canvas	1190,23,1251,38	27.0	9.68	inside	SCORE
+text	play	canvas	1177,52,1251,83	58.5	15.14	inside	100
+text	play	canvas	1135,102,1251,120	31.5	10.05	inside	COMBO x1
+text	play	canvas	530,117,750,140	42.0	16.54	inside	Land it centered
+text	play	canvas	399,673,451,688	30.0	8.94	inside	LEAN
+text	play	canvas	1111,685,1256,703	27.0	8.94	inside	P pause   M mute
+screen	play	drawn
+shot	play	prototypes/babel-stack-gravity-guild/evidence/play.png
+responds	changed	64

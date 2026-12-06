@@ -1,0 +1,783 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: does the drop and snap feel good enough to chase for ten minutes, and does a relic pick change how you play the next floors? -->
+<!-- Date: 2026-12-06 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Babel Stack: Gravity Guild</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script src="config.js"></script>
+<script>
+'use strict';
+// Babel Stack: Gravity Guild. One tap drops a swinging block onto a tower that leans and sways;
+// a perfect snap rings a chime, and every few floors you draft a relic that bends the rules.
+// Built on the starter's check hooks: the fixed step, the clock hook, window.game, and the
+// play and figures scenes. Every figure is drawn in code; there are no image files.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value }); // live: tune.speed is CONFIG.speed.value
+const STEP = 1 / 60;            // simulation step in seconds; motion is per second, never per frame
+const W = 1280, H = 720;        // logical size; a pixel look lowers it and sets PIXEL
+const PIXEL = false;            // pixel looks: whole-number scale, no smoothing
+const FONT = '"Trebuchet MS", "Segoe UI", system-ui, sans-serif';
+const TITLE = 'Babel Stack: Gravity Guild';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 }; // a check may inject one
+const CHEAP = params.get('render') === 'cheap'; // a headless shot or check: 3D draws cheap; players never see it
+let seed;
+function rng() { // mulberry32; every gameplay random call reads this, never Math.random
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 99991;
+function fxr() { // the same generator for looks only (sparks, dust), so a spark never moves a relic draw
+  fxSeed = (fxSeed + 0x6D2B79F5) | 0;
+  let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const events = []; // window.game.events: anything the game wants a run to see
+function logEvent(e) { events.push(e); if (events.length > 200) events.shift(); }
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+function fit() { // fills the window at any size and pixel ratio
+  const k = Math.min(innerWidth / W, innerHeight / H);
+  const s = PIXEL ? Math.max(1, Math.floor(k)) : k;
+  const r = PIXEL ? 1 : s * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * s) + 'px'; canvas.style.height = Math.round(H * s) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * s) / 2)) + 'px';
+  canvas.style.imageRendering = PIXEL ? 'pixelated' : 'auto';
+  ctx.setTransform(r, 0, 0, r, 0, 0); ctx.imageSmoothingEnabled = !PIXEL;
+}
+addEventListener('resize', fit); fit();
+function clear(c) { ctx.fillStyle = c; ctx.fillRect(0, 0, W, H); }
+function text(s, x, y, size, c, align = 'center', weight = '') {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${FONT}`.trim(); ctx.textAlign = align;
+  ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+
+// ---- Input: keys by position (event.code), OS key repeat ignored ------------------------
+const down = new Set(), hit = new Set();
+let pointerHit = null; // where the last tap landed, in logical pixels, until the step has read it
+const pressed = code => hit.has(code); // true for one step after the key goes down
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+addEventListener('pointerdown', e => {
+  startAudio();
+  const r = canvas.getBoundingClientRect();
+  pointerHit = { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+  hit.add('Pointer');
+});
+addEventListener('blur', () => down.clear());
+const actionPressed = () => pressed('Space') || pressed('Pointer'); // the one input: drop, confirm, restart
+
+// ---- Audio: started on first input, mute on M --------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); // a check may inject one
+    const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
+    out.connect(ac.destination); audio = { ac, out };
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted)); // the tweak panel (an add-on), when added, moved a value: the volume follows
+function tone(freq, dur, type = 'square', vol = 0.3) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+// The sounds are all made here from plain tones. The chime climbs a pentatonic scale per snap.
+const PENTA = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31];
+function chime(n) {
+  const f = 261.63 * Math.pow(2, PENTA[Math.min(Math.max(n, 0), PENTA.length - 1)] / 12);
+  tone(f, 0.6, 'sine', 0.30); tone(f * 2, 0.4, 'sine', 0.10); tone(f * 3.01, 0.2, 'triangle', 0.04);
+}
+function thud(v = 0.3) { tone(90, 0.16, 'triangle', v); tone(55, 0.24, 'sine', v * 0.8); }
+const sfx = {
+  drop() { tone(380, 0.07, 'triangle', 0.10); },
+  good() { thud(0.25); tone(420, 0.12, 'triangle', 0.12); },
+  sloppy() { thud(0.3); tone(150, 0.25, 'sawtooth', 0.07); },
+  perfect(n) { thud(0.22); chime(n); },
+  miss() { tone(260, 0.3, 'sawtooth', 0.12); tone(160, 0.4, 'sawtooth', 0.10); },
+  collapse() { tone(70, 0.9, 'sawtooth', 0.22); tone(48, 1.2, 'triangle', 0.3); tone(110, 0.5, 'square', 0.08); },
+  draft() { tone(660, 0.25, 'sine', 0.2); tone(990, 0.4, 'sine', 0.14); },
+  move() { tone(520, 0.05, 'triangle', 0.12); },
+  pick() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.3 - i * 0.03, 'sine', 0.16)); },
+  start() { tone(330, 0.12, 'triangle', 0.14); tone(495, 0.2, 'triangle', 0.14); },
+};
+
+// ---- Look: palette, helpers ---------------------------------------------------------------
+const GROUND_Y = 640;     // screen y of the ground when the view is at rest
+const PIVOT_Y = 62;       // screen y of the crane trolley the rope hangs from
+const TOP_SCREEN = 450;   // where the tower's top sits on screen once the view rises
+const DX = 16, DY = -9;   // the oblique step that gives every slab its top face and right side
+const C = {
+  skyTop: '#15123a', skyMid: '#3b2a73', skyLow: '#d9667a', skyHorizon: '#ffb070',
+  cream: '#fff3d6', amber: '#ffb347', amberHot: '#ffd27a', coral: '#ff6b6b', ink: '#120f2e',
+  ground: '#2b2450', groundTop: '#4a3f7a', rail: '#241d4d', mist: '#cfc8ee',
+};
+const KIND_COL = { hall: '#3d8087', arch: '#4a76a0', bay: '#3f8c76', crown: '#6b6aa6', dome: '#8d6c97', base: '#56637a' };
+const KINDS = ['hall', 'arch', 'bay', 'crown', 'dome'];
+const KIND_NAME = { hall: 'Hall', arch: 'Arch', bay: 'Bay', crown: 'Crown', dome: 'Dome', base: 'Stone base' };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const hash = n => (Math.imul(n | 0, 2654435761) >>> 0) % 100; // a steady 0..99 for a window, never random per frame
+const shadeCache = new Map();
+function shade(hex, f) { // f > 0 lightens toward white, f < 0 darkens toward black
+  const key = hex + f; if (shadeCache.has(key)) return shadeCache.get(key);
+  const n = parseInt(hex.slice(1), 16), a = Math.abs(f), t = f >= 0 ? 255 : 0;
+  const r = Math.round((n >> 16) + (t - (n >> 16)) * a), g = Math.round(((n >> 8) & 255) + (t - ((n >> 8) & 255)) * a), b = Math.round((n & 255) + (t - (n & 255)) * a);
+  const s = `rgb(${r},${g},${b})`; shadeCache.set(key, s); return s;
+}
+function poly(pts, col) {
+  ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath(); ctx.fill();
+}
+function rect(x, y, w, h, col) { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); }
+function rrect(x, y, w, h, r, col) {
+  ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h); ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r); ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath(); ctx.fill();
+}
+function panel(x, y, w, h, fill, stroke, r = 16, lw = 3) {
+  rrect(x, y, w, h, r, fill);
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r); ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h); ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r); ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath(); ctx.stroke(); }
+}
+function wrapLines(s, maxChars) {
+  const words = s.split(' '), out = []; let line = '';
+  for (const w of words) { if ((line + ' ' + w).trim().length > maxChars) { out.push(line); line = w; } else line = (line + ' ' + w).trim(); }
+  if (line) out.push(line); return out;
+}
+
+// Dusk skyline decor, made once from its own generator so it never touches the game's rng().
+function makeSky() {
+  let s = 12345;
+  const r = () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), s | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const stars = []; for (let i = 0; i < 90; i++) stars.push({ x: r() * W, y: r() * H * 0.62, s: 1 + r() * 1.8, p: r() * 6.28 });
+  const layers = [0, 1, 2].map(li => {
+    const bs = []; let x = -60;
+    while (x < W + 100) { const bw = 52 + r() * 84 - li * 8, bh = 70 + r() * (130 + li * 40); bs.push({ x, w: bw, h: bh, roof: Math.floor(r() * 3), win: r() }); x += bw + 4 + r() * 16; }
+    return bs;
+  });
+  const clouds = []; for (let i = 0; i < 5; i++) clouds.push({ x: r() * W, y: 200 + r() * 220, w: 120 + r() * 160, s: 0.5 + r() * 0.8 });
+  return { stars, layers, clouds };
+}
+const SKY = makeSky();
+const LAYER = [
+  { f: 0.06, col: '#4b3a8c', win: 'rgba(255,200,130,0.30)' },
+  { f: 0.12, col: '#352a73', win: 'rgba(255,200,130,0.40)' },
+  { f: 0.20, col: '#241d55', win: 'rgba(255,200,130,0.55)' },
+];
+
+// ---- The relics: each one bends a rule. apply() edits the run's modifiers m; pick() is one-off. ----
+const RELICS = {
+  wide:   { name: 'Wide Load',     line: 'Blocks are 18% wider',            apply(m) { m.wMul *= 1.18; } },
+  steady: { name: 'Steady Hand',   line: 'Swing 15% slower',                apply(m) { m.swingMul *= 0.85; } },
+  plumb:  { name: 'Plumb Line',    line: 'Perfect window 40% bigger',       apply(m) { m.tolMul *= 1.4; } },
+  counter:{ name: 'Counterweight', line: 'Lean builds 40% slower',          apply(m) { m.leanMul *= 0.6; } },
+  gold:   { name: 'Gold Mortar',   line: 'Perfect snaps score x2',          apply(m) { m.perfMul *= 2; } },
+  wind:   { name: 'Second Wind',   line: 'Gain one extra life',             apply() {}, pick(s) { s.lives = Math.min(s.lives + 1, 6); } },
+  free:   { name: 'Free Lean',     line: 'Next 3 sloppy drops add no lean', apply() {}, pick(s) { s.freeLean += 3; } },
+  glass:  { name: 'Glass Cannon',  line: 'Swing 25% faster, score x2',      apply(m) { m.swingMul *= 1.25; m.scoreMul *= 2; } },
+  needle: { name: 'Needle Bonus',  line: 'Narrow blocks score x2',          apply(m) { m.narrowMul *= 2; } },
+  wild:   { name: 'Wildcard',      line: 'Every 5th drop snaps perfect',    apply(m) { m.wildEvery = 5; } },
+  net:    { name: 'Safety Net',    line: 'One free miss per draft',         apply() {}, pick(s) { s.net = 1; } },
+  echo:   { name: 'Echo Chime',    line: 'Combos build twice as fast',      apply(m) { m.comboStep *= 2; } },
+};
+const RELIC_IDS = Object.keys(RELICS);
+function recalcMods() {
+  const m = { wMul: 1, swingMul: 1, tolMul: 1, leanMul: 1, perfMul: 1, narrowMul: 1, comboStep: 1, wildEvery: 0, scoreMul: 1 };
+  for (const id of state.relics) RELICS[id].apply(m);
+  state.mods = m;
+}
+
+// ---- Run state ---------------------------------------------------------------------------
+function loadBest() { try { return Number(localStorage.getItem('babelstack.best')) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem('babelstack.best', String(v)); } catch (e) { /* no storage: the best lives for this visit only */ } }
+
+let scene, state;
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  fxSeed = 99991;
+  const prevBest = state ? state.best : loadBest();
+  // state.gained: what this run gained or learned, the high the ending shows.
+  state = {
+    t: 0, score: 0, scoreShown: 0, gained: '',
+    phase: 'play',                 // play | draft | collapse | out
+    floors: [{ key: 0, wx: 0, wy0: 0, w: tune.base_w, h: Math.round(tune.floor_h * 1.25), kind: 'base', glow: 0, sq: 0 }],
+    height: 0, drops: 0, lives: tune.lives, combo: 0, bestCombo: 0,
+    lean: 0, leanShown: 0, swayX: 0, swayV: 0,
+    swingPh: 0, block: null, spawnTimer: 0.3, buf: 0,
+    relics: [], mods: null, freeLean: 0, net: 0,
+    draft: null, banner: null,
+    cam: { x: 0, y: 0 },
+    hitstop: 0, shake: 0, rippleT: -1, rippleAmp: 1,
+    parts: [], pops: [], loose: [],
+    endT: 0, endReason: '', overT: 0, newBest: false,
+    best: prevBest,
+  };
+  recalcMods();
+}
+
+// ---- Tower, swing and view ---------------------------------------------------------------
+const X = wx => W / 2 + (wx - state.cam.x);          // world x to screen x
+const Y = wy => GROUND_Y - (wy - state.cam.y);       // world y (up) to screen y (down)
+function windX() { return Math.min(tune.wind_max, Math.max(0, state.height - 8) * 0.5) * Math.sin(state.t * 0.9); }
+function shearAt(wy) { // how far the tower has bent sideways at this height: the lean, the sway and the wind
+  const k = Math.min(2.4, Math.max(0, wy) / 600);
+  return state.leanShown * tune.lean_visual * Math.pow(k, 1.2) + (state.swayX + windX()) * Math.pow(k, 1.5);
+}
+function topFloor() { return state.floors[state.floors.length - 1]; }
+function topEffX() { const t = topFloor(); return t.wx + shearAt(t.wy0 + t.h / 2); }
+function omega() { // swing speed in rad/s: it quickens with every floor after the start floor
+  const base = 2 * Math.PI / tune.swing_period_start;
+  const ramp = Math.max(0, state.height + 1 - tune.speedup_start_floor) * tune.speedup_per_floor;
+  return Math.min(tune.omega_max, base + ramp) * state.mods.swingMul;
+}
+function blockWidth() {
+  const n = state.height + 1;
+  const w = Math.max(tune.block_w_min, tune.block_w_start - tune.block_narrow_per_floor * Math.max(0, n - tune.narrow_start_floor));
+  return Math.round(w * state.mods.wMul);
+}
+function newBlock() {
+  const wild = state.mods.wildEvery > 0 && (state.drops + 1) % state.mods.wildEvery === 0;
+  return { st: 'hang', w: blockWidth(), h: tune.floor_h, kind: KINDS[Math.floor(rng() * KINDS.length)], wx: 0, wy: 0, theta: 0, ang: 0, vy: 0, grow: 0, wild };
+}
+function hangPosition(b) {
+  const th = tune.swing_arc * Math.sin(state.swingPh); b.theta = th; b.ang = -th;
+  const sxp = W / 2 + tune.swing_len * Math.sin(th), syp = PIVOT_Y + tune.swing_len * Math.cos(th);
+  b.wx = state.cam.x + (sxp - W / 2); b.wy = state.cam.y + GROUND_Y - syp;
+}
+
+// ---- Effects: sparks, score pops, the view ---------------------------------------------------
+function sparks(wx, wy, n, cols, speed, g = 1) {
+  for (let i = 0; i < n; i++) {
+    const a = fxr() * Math.PI * 2, v = speed * (0.4 + fxr() * 0.8);
+    state.parts.push({ wx, wy, vx: Math.cos(a) * v, vy: Math.sin(a) * v + speed * 0.3, life: 0.5 + fxr() * 0.5, max: 1, col: cols[Math.floor(fxr() * cols.length)], sz: 3 + fxr() * 4, g });
+  }
+}
+function pop(wx, wy, s, col, size = 26) { state.pops.push({ wx, wy, s, col, size, t: 0, max: 1.0 }); }
+function ambient(dt) { // everything that keeps moving whatever the phase: the view, the sway, the sparks, the glow
+  const s = state;
+  s.leanShown += (s.lean - s.leanShown) * (1 - Math.exp(-dt * 5));
+  s.swayV += (-tune.sway_k * s.swayX - tune.sway_damp * s.swayV) * dt; s.swayX += s.swayV * dt;
+  s.shake *= Math.exp(-dt * 9); if (s.shake < 0.05) s.shake = 0;
+  s.scoreShown += (s.score - s.scoreShown) * (1 - Math.exp(-dt * 9)); // the score counts up to its value, like a tally
+  if (s.score - s.scoreShown < 0.5) s.scoreShown = s.score;
+  for (const f of s.floors) { f.glow *= Math.exp(-dt * 3); f.sq *= Math.exp(-dt * 14); }
+  if (s.rippleT >= 0) { s.rippleT += dt; if (s.rippleT * tune.ripple_speed > s.floors.length + 4) s.rippleT = -1; }
+  for (const p of s.parts) { p.vy -= 900 * p.g * dt; p.wx += p.vx * dt; p.wy += p.vy * dt; p.life -= dt; }
+  s.parts = s.parts.filter(p => p.life > 0);
+  for (const p of s.pops) { p.t += dt; p.wy += 42 * dt; }
+  s.pops = s.pops.filter(p => p.t < p.max);
+  for (const p of s.loose) { // blocks that missed and floors that fell: they tumble and settle on the ground
+    if (p.delay > 0) { p.delay -= dt; continue; }
+    p.vy -= tune.gravity * 0.7 * dt; p.wx += p.vx * dt; p.wy += p.vy * dt; p.ang += p.vr * dt;
+    const rest = p.h * 0.5;
+    if (p.wy < rest) {
+      p.wy = rest; if (p.vy < -160 && !p.landed) { p.landed = true; sparks(p.wx, 6, 5, ['#8a82b8', '#b9b2de'], 160, 0.2); }
+      p.vy = Math.abs(p.vy) < 60 ? 0 : -p.vy * 0.25; p.vx *= 0.7; p.vr *= 0.6;
+      p.ang += (Math.round(p.ang / Math.PI) * Math.PI - p.ang) * Math.min(1, dt * 6); // settles flat on the plaza
+    }
+  }
+  const top = topFloor(), topY = top.wy0 + top.h;
+  const rate = (s.phase === 'collapse' || s.phase === 'out') ? 1.2 : tune.cam_follow;
+  const ty = Math.max(0, topY - (GROUND_Y - TOP_SCREEN)), tx = s.phase === 'collapse' ? 0 : topEffX();
+  s.cam.y += (ty - s.cam.y) * (1 - Math.exp(-dt * rate));
+  s.cam.x += (tx - s.cam.x) * (1 - Math.exp(-dt * Math.min(rate, 3)));
+}
+
+// ---- Rules: drop, land, miss, topple, draft ------------------------------------------------
+function dropBlock(b) { b.st = 'fall'; b.vy = 0; state.buf = 0; sfx.drop(); logEvent({ t: state.t, type: 'drop' }); }
+function fallStep(b, dt) {
+  b.vy += tune.gravity * dt; b.wy -= b.vy * dt;
+  b.ang += (0 - b.ang) * Math.min(1, dt * 16);
+  const top = topFloor(), topY = top.wy0 + top.h;
+  if (b.wy - b.h / 2 <= topY) resolveLanding(b, top, topY);
+}
+function resolveLanding(b, top, topY) {
+  const offset = b.wx - topEffX();
+  const overlap = (top.w + b.w) / 2 - Math.abs(offset);
+  if (overlap < tune.min_overlap_frac * Math.min(top.w, b.w)) return missBlock(b, offset);
+  const tol = tune.perfect_tol_frac * b.w * state.mods.tolMul;
+  const perfect = b.wild || Math.abs(offset) <= tol;
+  const q = perfect ? 'perfect' : (Math.abs(offset) <= tune.good_tol_frac * b.w ? 'good' : 'sloppy');
+  const effX = perfect ? topEffX() : b.wx;
+  const f = { key: state.floors.length, wx: effX - shearAt(topY + b.h / 2), wy0: topY, w: b.w, h: b.h, kind: b.kind, glow: perfect ? 1 : 0.35, sq: 1 };
+  state.floors.push(f); state.height++; state.drops++;
+  // combo and score
+  if (perfect) { state.combo++; state.bestCombo = Math.max(state.bestCombo, state.combo); } else if (q === 'sloppy') state.combo = 0;
+  const m = state.mods;
+  const mult = 1 + state.combo * tune.combo_step * m.comboStep;
+  const narrow = b.w < tune.narrow_w ? m.narrowMul : 1;
+  const pts = Math.round((tune.floor_score * mult * (perfect ? m.perfMul : 1) * narrow + (perfect ? tune.perfect_bonus : 0)) * m.scoreMul);
+  state.score += pts;
+  // lean and sway
+  if (perfect) { state.lean *= tune.perfect_lean_relief; state.swayV *= 0.4; }
+  else {
+    const ease = 0.4 + 0.6 * Math.min(1, state.height / tune.lean_ease_floors); // gentle on the first floors, full by floor 8
+    let d = Math.sign(offset) * Math.max(0, Math.abs(offset) - tol) * tune.lean_per_px * m.leanMul * ease;
+    if (state.freeLean > 0 && d !== 0) { state.freeLean--; d = 0; pop(b.wx, topY + 110, 'Free lean', C.mist, 22); }
+    state.lean += d; state.swayV += offset * tune.sway_impulse;
+  }
+  // feel
+  const landY = topY + b.h * 0.5;
+  if (perfect) {
+    state.hitstop = Math.ceil(tune.hitstop_s / STEP); state.shake = Math.max(state.shake, tune.shake_perfect);
+    state.rippleT = 0; state.rippleAmp = Math.min(1, 0.6 + 0.1 * state.combo);
+    sparks(f.wx, landY, 22, [C.amberHot, C.amber, C.cream], 330);
+    pop(b.wx, landY + 40, state.combo > 1 ? `PERFECT x${state.combo}` : 'PERFECT', C.amberHot, 30);
+    sfx.perfect(state.combo - 1);
+  } else {
+    state.shake = Math.max(state.shake, tune.shake_perfect * 0.6);
+    sparks(b.wx, landY - b.h * 0.4, q === 'good' ? 8 : 12, ['#8a82b8', '#b9b2de', C.cream], 150, 0.5);
+    if (q === 'good') sfx.good(); else sfx.sloppy();
+  }
+  pop(b.wx + 70, landY + 8, `+${pts}`, perfect ? C.amberHot : C.cream, perfect ? 28 : 22);
+  logEvent({ t: state.t, type: 'land', q, height: state.height, offset: Math.round(offset), lean: Math.round(state.lean * 100) / 100 });
+  state.block = null; state.spawnTimer = tune.spawn_delay;
+  if (Math.abs(state.lean) >= tune.lean_limit) return startCollapse();
+  if (state.height % tune.draft_every === 0) openDraft();
+}
+function missBlock(b, offset) {
+  const dir = offset >= 0 ? 1 : -1;
+  state.loose.push({ wx: b.wx, wy: b.wy, w: b.w, h: b.h, kind: b.kind, ang: b.ang, vx: dir * (130 + fxr() * 60), vy: 150, vr: dir * (1.4 + fxr()), delay: 0 });
+  state.block = null; state.spawnTimer = tune.spawn_delay; state.combo = 0;
+  const px = b.wx, py = topFloor().wy0 + topFloor().h;
+  if (state.net > 0) { state.net--; pop(px, py + 80, 'Net saved it', C.mist, 26); sfx.good(); }
+  else {
+    state.lives--; state.shake = Math.max(state.shake, tune.shake_miss);
+    pop(px, py + 80, 'Missed', C.coral, 28); sfx.miss(); sparks(px, py, 10, [C.coral, '#ff9a8a'], 200);
+    if (state.lives <= 0) { state.phase = 'out'; state.endReason = 'lives'; state.endT = 0; }
+  }
+  logEvent({ t: state.t, type: 'miss', lives: state.lives });
+}
+function startCollapse() {
+  state.phase = 'collapse'; state.endReason = 'topple'; state.endT = 0;
+  const dir = Math.sign(state.lean) || 1, n = state.floors.length;
+  for (let i = n - 1; i >= 1; i--) {
+    const f = state.floors[i];
+    state.loose.push({ wx: f.wx + shearAt(f.wy0 + f.h / 2), wy: f.wy0 + f.h / 2, w: f.w, h: f.h, kind: f.kind, ang: 0,
+      vx: dir * (50 + i * 12 + fxr() * 50), vy: 60 + fxr() * 140, vr: dir * (0.4 + fxr() * 1.6), delay: (n - 1 - i) * 0.04 });
+  }
+  state.floors.length = 1;
+  const base = state.floors[0];
+  state.shake = tune.shake_collapse; sfx.collapse();
+  sparks(base.wx, 60, 36, ['#8a82b8', '#b9b2de', C.cream], 260, 0.3);
+  logEvent({ t: state.t, type: 'topple', height: state.height });
+}
+function openDraft() {
+  const pool = RELIC_IDS.filter(id => !state.relics.includes(id));
+  if (!pool.length) return;
+  const n = state.combo >= tune.draft_streak ? 4 : 3, opts = [];
+  while (opts.length < Math.min(n, pool.length)) opts.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
+  state.phase = 'draft'; state.draft = { opts, sel: 0, t: 0, bonus: n === 4 };
+  sfx.draft(); logEvent({ t: state.t, type: 'draft', opts: opts.slice() });
+}
+function cardRect(i, n) { const cw = 250, gap = 26, tw = n * cw + (n - 1) * gap; return { x: (W - tw) / 2 + i * (cw + gap), y: 190, w: cw, h: 330 }; }
+function pickRelic(id) {
+  state.relics.push(id); recalcMods();
+  if (RELICS[id].pick) RELICS[id].pick(state);
+  if (state.relics.includes('net')) state.net = Math.max(state.net, 1); // the net is refilled at every draft
+  state.banner = { text: RELICS[id].name + '!', t: 1.6 };
+  state.phase = 'play'; state.draft = null; sfx.pick();
+  logEvent({ t: state.t, type: 'relic', id });
+}
+function finishRun() {
+  state.newBest = state.height > state.best;
+  if (state.newBest) { state.best = state.height; saveBest(state.best); }
+  state.gained = `Height ${state.height}`; state.overT = 0; scene = 'over';
+  logEvent({ t: state.t, type: 'end', height: state.height, reason: state.endReason });
+}
+function updateEnd(dt) {
+  state.endT += dt;
+  const limit = state.phase === 'collapse' ? tune.collapse_time : 0.9;
+  if (state.endT >= limit || (state.endT > 0.5 && actionPressed())) finishRun();
+}
+function updateDraft(dt) {
+  const d = state.draft; d.t += dt;
+  if (d.t < 0.35) return; // a short grace, so the tap that dropped the block never picks a card
+  const n = d.opts.length;
+  if (pressed('ArrowLeft') || pressed('KeyA')) { d.sel = (d.sel + n - 1) % n; sfx.move(); }
+  if (pressed('ArrowRight') || pressed('KeyD')) { d.sel = (d.sel + 1) % n; sfx.move(); }
+  for (let i = 0; i < n; i++) if (pressed('Digit' + (i + 1))) return pickRelic(d.opts[i]);
+  if (pressed('Space') || pressed('Enter')) return pickRelic(d.opts[d.sel]);
+  if (pressed('Pointer') && pointerHit) {
+    for (let i = 0; i < n; i++) {
+      const r = cardRect(i, n);
+      if (pointerHit.x >= r.x && pointerHit.x <= r.x + r.w && pointerHit.y >= r.y && pointerHit.y <= r.y + r.h) return pickRelic(d.opts[i]);
+    }
+  }
+}
+function simulate(dt) {
+  if (state.hitstop > 0) { state.hitstop--; if (actionPressed()) state.buf = 0.15; return; } // the 40 ms freeze on a snap
+  ambient(dt);
+  if (state.banner && (state.banner.t -= dt) <= 0) state.banner = null;
+  if (state.phase === 'draft') return updateDraft(dt);
+  if (state.phase === 'collapse' || state.phase === 'out') return updateEnd(dt);
+  if (actionPressed()) state.buf = 0.15; // a tap a hair early is kept, so the drop never feels dropped
+  state.swingPh += omega() * dt;
+  if (!state.block) { state.spawnTimer -= dt; if (state.spawnTimer <= 0) state.block = newBlock(); }
+  const b = state.block;
+  if (b) {
+    if (b.st === 'hang') {
+      b.grow = Math.min(1, b.grow + dt / 0.16); hangPosition(b);
+      if (state.buf > 0 && b.grow >= 0.7) dropBlock(b);
+    } else fallStep(b, dt);
+  }
+  state.buf = Math.max(0, state.buf - dt);
+}
+
+// ---- Drawing: the tower's floors, windows and relic icons ------------------------------------
+function drawWindows(x0, yt, w, h, kind, key, glow) {
+  const n = Math.max(2, Math.min(7, Math.floor((w - 20) / 36))), gap = (w - 20) / n;
+  for (let j = 0; j < n; j++) {
+    const cx = x0 + 10 + gap * (j + 0.5), lit = hash(key * 13 + j * 7) < 72 || glow > 0.2;
+    const ww = kind === 'crown' ? 8 : 16, wh = kind === 'crown' ? 24 : 20, wy = yt + h * 0.5 - wh / 2 + (kind === 'bay' ? -4 : 0);
+    const flick = 0.82 + 0.18 * Math.sin(state.t * 3 + j * 1.7 + key);
+    if (lit) { ctx.globalAlpha = 0.14 + 0.3 * Math.min(1, glow); rect(cx - ww / 2 - 4, wy - 4, ww + 8, wh + 8, C.amber); ctx.globalAlpha = 1; }
+    ctx.fillStyle = lit ? (glow > 0.5 ? C.amberHot : `rgba(255,196,107,${flick})`) : '#1c1b3f';
+    if (kind === 'arch') { ctx.fillRect(cx - ww / 2, wy + 8, ww, wh - 8); ctx.beginPath(); ctx.arc(cx, wy + 8, ww / 2, Math.PI, 0); ctx.fill(); }
+    else if (kind === 'dome' || kind === 'bay') { ctx.beginPath(); ctx.arc(cx, wy + wh / 2, 9, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#17143a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx - 9, wy + wh / 2); ctx.lineTo(cx + 9, wy + wh / 2); ctx.moveTo(cx, wy + wh / 2 - 9); ctx.lineTo(cx, wy + wh / 2 + 9); ctx.stroke(); }
+    else ctx.fillRect(cx - ww / 2, wy, ww, wh);
+  }
+}
+function drawBase(cx, yb, w, h) {
+  const x0 = cx - w / 2, x1 = cx + w / 2, yt = yb - h, col = KIND_COL.base;
+  poly([[x1, yt], [x1 + DX, yt + DY], [x1 + DX, yb + DY], [x1, yb]], shade(col, -0.4));
+  poly([[x0, yt], [x0 + DX, yt + DY], [x1 + DX, yt + DY], [x1, yt]], shade(col, 0.34));
+  rect(x0, yt, w, h, col);
+  for (let by = yt + 12; by < yb - 4; by += 14) rect(x0, by, w, 2, shade(col, -0.2));
+  rect(x0 - 6, yt - 2, w + 12, 7, shade(col, 0.2));
+  rect(cx - 24, yb - h * 0.66, 48, h * 0.66, '#16132f'); ctx.fillStyle = '#16132f'; ctx.beginPath(); ctx.arc(cx, yb - h * 0.66, 24, Math.PI, 0); ctx.fill();
+  for (const lx of [x0 + 22, x1 - 22]) { rect(lx - 3, yb - h * 0.5, 6, 20, '#2b2450'); poly([[lx, yb - h * 0.5 - 12], [lx + 7, yb - h * 0.5], [lx, yb - h * 0.5 + 6], [lx - 7, yb - h * 0.5]], C.amberHot); }
+}
+function drawFloorShape(cx, yb, w, h, kind, glow = 0, key = 0, danger = 0) {
+  if (kind === 'base') return drawBase(cx, yb, w, h);
+  const col = KIND_COL[kind] || KIND_COL.hall, x0 = cx - w / 2, x1 = cx + w / 2, yt = yb - h;
+  poly([[x1, yt], [x1 + DX, yt + DY], [x1 + DX, yb + DY], [x1, yb]], shade(col, -0.4));       // right side
+  poly([[x0, yt], [x0 + DX, yt + DY], [x1 + DX, yt + DY], [x1, yt]], shade(col, 0.34));       // top
+  if (kind === 'crown') for (let mx = x0 + 2; mx < x1 - 8; mx += 17) rect(mx, yt - 7, 9, 8, shade(col, 0.22)); // battlements
+  if (kind === 'arch') { poly([[x0 - 13, yb], [x0, yb], [x0, yb - 24]], shade(col, -0.4)); poly([[x1, yb], [x1 + 13, yb], [x1, yb - 24]], shade(col, -0.4)); } // buttresses
+  if (kind === 'dome') rrect(x0, yt, w, h, 11, col); else rect(x0, yt, w, h, col);               // front
+  rect(x0, yb - 5, w, 5, shade(col, -0.18));
+  drawWindows(x0, yt, w, h, kind, key, glow);
+  if (kind === 'hall') rect(x0 - 5, yt - 1, w + 10, 7, shade(col, 0.22));                       // cornice lip
+  if (kind === 'bay') { const by = yb - h * 0.34; rect(x0 - 7, by, w + 14, 5, shade(col, 0.28)); for (let rx = x0 - 5; rx <= x1 + 3; rx += 12) rect(rx, by - 9, 2, 9, shade(col, 0.1)); } // balcony
+  if (kind === 'dome') { ctx.fillStyle = shade(col, 0.3); ctx.beginPath(); ctx.moveTo(cx - 20, yt); ctx.arc(cx, yt, 20, Math.PI, 0); ctx.closePath(); ctx.fill(); rect(cx - 1.5, yt - 30, 3, 11, shade(col, 0.5)); } // cupola
+  if (glow > 0.03) { ctx.globalAlpha = Math.min(0.5, glow * 0.5); rect(x0, yt, w, h, C.amberHot); ctx.globalAlpha = 1; }
+  if (danger > 0.02) { ctx.globalAlpha = Math.min(0.4, danger); rect(x0, yt, w, h, C.coral); ctx.globalAlpha = 1; }
+}
+function drawLantern(x, y, s, on) {
+  ctx.save(); ctx.translate(x, y);
+  const metal = on ? '#8a6a3a' : '#5b4f95';
+  ctx.strokeStyle = metal; ctx.lineWidth = Math.max(2, s * 0.1); ctx.beginPath(); ctx.arc(0, -s * 0.62, s * 0.32, Math.PI, 0); ctx.stroke();
+  poly([[-s * 0.4, -s * 0.55], [s * 0.4, -s * 0.55], [s * 0.3, -s * 0.38], [-s * 0.3, -s * 0.38]], metal);
+  poly([[-s * 0.3, -s * 0.38], [s * 0.3, -s * 0.38], [s * 0.42, s * 0.5], [-s * 0.42, s * 0.5]], on ? '#ffcb6b' : 'rgba(90,80,140,0.35)');
+  rect(-s * 0.46, s * 0.5, s * 0.92, s * 0.16, metal);
+  if (on) poly([[0, -s * 0.2], [s * 0.14, s * 0.12], [0, s * 0.3], [-s * 0.14, s * 0.12]], '#fff3d6');
+  ctx.restore();
+}
+function tri(x1, y1, x2, y2, x3, y3) { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.closePath(); ctx.fill(); }
+function drawRelicIcon(id, x, y, s, a = C.amber) { // each relic has its own silhouette
+  ctx.save(); ctx.translate(x, y); ctx.fillStyle = a; ctx.strokeStyle = a; ctx.lineWidth = Math.max(2, s * 0.12); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  switch (id) {
+    case 'wide': ctx.fillRect(-s * 0.55, -s * 0.22, s * 1.1, s * 0.44); tri(-s * 0.62, 0, -s * 0.98, -s * 0.32, -s * 0.98, s * 0.32); tri(s * 0.62, 0, s * 0.98, -s * 0.32, s * 0.98, s * 0.32); break;
+    case 'steady':
+      ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.arc(0, -s, s * 1.55, Math.PI / 2 - 0.55, Math.PI / 2 + 0.55); ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.moveTo(0, -s); ctx.lineTo(s * 0.45, s * 0.35); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(s * 0.45, s * 0.1); ctx.lineTo(s * 0.75, s * 0.5); ctx.lineTo(s * 0.45, s * 0.9); ctx.lineTo(s * 0.15, s * 0.5); ctx.closePath(); ctx.fill(); break;
+    case 'plumb': ctx.fillRect(-s * 0.14, -s, s * 0.28, s * 0.2); ctx.beginPath(); ctx.moveTo(0, -s * 0.8); ctx.lineTo(0, s * 0.2); ctx.stroke(); tri(0, s, -s * 0.42, s * 0.2, s * 0.42, s * 0.2); break;
+    case 'counter': ctx.beginPath(); ctx.arc(0, -s * 0.72, s * 0.24, 0, Math.PI * 2); ctx.stroke(); ctx.beginPath(); ctx.moveTo(-s * 0.35, -s * 0.38); ctx.lineTo(s * 0.35, -s * 0.38); ctx.lineTo(s * 0.72, s * 0.85); ctx.lineTo(-s * 0.72, s * 0.85); ctx.closePath(); ctx.fill(); break;
+    case 'gold':
+      poly([[-s * 0.75, -s * 0.05], [s * 0.45, -s * 0.05], [s * 0.45, s * 0.6], [-s * 0.75, s * 0.6]], a);
+      poly([[-s * 0.75, -s * 0.05], [-s * 0.45, -s * 0.4], [s * 0.75, -s * 0.4], [s * 0.45, -s * 0.05]], shade('#ffd27a', 0.4));
+      poly([[s * 0.45, -s * 0.05], [s * 0.75, -s * 0.4], [s * 0.75, s * 0.25], [s * 0.45, s * 0.6]], shade('#ffb347', -0.3));
+      rect(-s * 0.55, s * 0.12, s * 0.8, s * 0.1, shade('#ffb347', -0.25)); break;
+    case 'wind': drawLantern(0, 0, s * 1.15, true); break;
+    case 'free': ctx.save(); ctx.rotate(0.35); ctx.fillRect(-s * 0.42, -s * 0.8, s * 0.84, s * 1.2); ctx.restore(); ctx.fillRect(-s * 0.95, s * 0.58, s * 1.9, s * 0.18); break;
+    case 'glass':
+      ctx.beginPath(); ctx.moveTo(0, -s); ctx.lineTo(s * 0.7, -s * 0.1); ctx.lineTo(0, s); ctx.lineTo(-s * 0.7, -s * 0.1); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = C.ink; ctx.beginPath(); ctx.moveTo(0, -s * 0.85); ctx.lineTo(s * 0.16, -s * 0.3); ctx.lineTo(-s * 0.12, s * 0.05); ctx.lineTo(s * 0.1, s * 0.55); ctx.stroke(); break;
+    case 'needle': tri(0, -s, -s * 0.2, s * 0.95, s * 0.2, s * 0.95); rect(-s * 0.05, s * 0.5, s * 0.1, s * 0.28, C.ink); break;
+    case 'wild': ctx.beginPath(); for (let i = 0; i < 10; i++) { const r = i % 2 ? s * 0.42 : s, an = -Math.PI / 2 + i * Math.PI / 5; ctx.lineTo(Math.cos(an) * r, Math.sin(an) * r); } ctx.closePath(); ctx.fill(); break;
+    case 'net':
+      ctx.beginPath(); ctx.moveTo(-s * 0.9, -s * 0.2); ctx.lineTo(s * 0.9, -s * 0.2); ctx.stroke();
+      for (const r of [0.9, 0.58, 0.26]) { ctx.beginPath(); ctx.arc(0, -s * 0.2, s * r, 0, Math.PI); ctx.stroke(); }
+      for (const an of [0.3, 0.9, 1.5, 2.1, 2.7]) { ctx.beginPath(); ctx.moveTo(0, -s * 0.2); ctx.lineTo(Math.cos(an) * s * 0.9, -s * 0.2 + Math.sin(an) * s * 0.9); ctx.stroke(); } break; // a web in a bowl
+    case 'echo':
+      ctx.beginPath(); ctx.moveTo(-s * 0.55, s * 0.5); ctx.quadraticCurveTo(-s * 0.55, -s * 0.6, 0, -s * 0.6); ctx.quadraticCurveTo(s * 0.55, -s * 0.6, s * 0.55, s * 0.5); ctx.closePath(); ctx.fill();
+      ctx.fillRect(-s * 0.12, s * 0.58, s * 0.24, s * 0.2);
+      ctx.beginPath(); ctx.arc(s * 0.35, -s * 0.1, s * 0.75, -0.7, 0.7); ctx.stroke(); break;
+  }
+  ctx.restore();
+}
+
+// ---- Drawing: backdrop, tower, crane, effects, interface -----------------------------------
+function drawBackdrop() {
+  const camY = state.cam.y, k = Math.min(1, camY / 4200);
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, C.skyTop); g.addColorStop(0.5, C.skyMid); g.addColorStop(0.82, C.skyLow); g.addColorStop(1, C.skyHorizon);
+  ctx.fillStyle = g; ctx.fillRect(-40, -40, W + 80, H + 80);
+  if (k > 0) { ctx.fillStyle = `rgba(14,10,48,${0.55 * k})`; ctx.fillRect(-40, -40, W + 80, H + 80); } // the higher you climb, the deeper the night
+  for (const s of SKY.stars) { ctx.fillStyle = `rgba(255,243,214,${(0.3 + 0.6 * k) * (0.6 + 0.4 * Math.sin(state.t * 1.6 + s.p))})`; ctx.fillRect(s.x, s.y, s.s, s.s); }
+  for (const c of SKY.clouds) { // flat clouds drifting slowly, the farthest layer
+    const cx = ((c.x + state.t * 6 * c.s) % (W + 300)) - 150, cy = c.y + camY * 0.04;
+    ctx.fillStyle = 'rgba(255,170,150,0.16)'; rrect(cx, cy, c.w, 22, 11, 'rgba(255,170,150,0.16)'); rrect(cx + c.w * 0.2, cy - 12, c.w * 0.5, 22, 11, 'rgba(255,170,150,0.16)');
+  }
+  for (let li = 0; li < 3; li++) { // the skyline: three layers sliding at different speeds as the view rises
+    const L = LAYER[li], base = GROUND_Y - 16 + camY * L.f;
+    if (base - 240 > H) continue;
+    for (const b of SKY.layers[li]) {
+      const x = b.x - state.cam.x * L.f * 0.3, top = base - b.h;
+      rect(x, top, b.w, b.h + 500, L.col);
+      if (b.roof === 1) poly([[x, top], [x + b.w / 2, top - 22], [x + b.w, top]], L.col); else if (b.roof === 2) rect(x + b.w / 2 - 1.5, top - 26, 3, 26, L.col);
+      ctx.fillStyle = L.win;
+      for (let wy = top + 12; wy < base - 8; wy += 20) for (let wx = x + 8; wx < x + b.w - 10; wx += 16) if (hash(Math.floor(wx * 7 + wy * 13 + b.win * 1000)) < 28) ctx.fillRect(wx, wy, 5, 8);
+    }
+  }
+  const gy = Y(0); // the ground plaza, with two lamp posts, scrolls away as the tower climbs
+  if (gy < H + 10) {
+    rect(-40, gy, W + 80, H - gy + 60, C.ground); rect(-40, gy, W + 80, 8, C.groundTop);
+    for (const lx of [X(-300), X(310)]) { rect(lx - 3, gy - 70, 6, 70, '#17143a'); poly([[lx, gy - 92], [lx + 9, gy - 76], [lx, gy - 62], [lx - 9, gy - 76]], C.amberHot); ctx.globalAlpha = 0.2; rect(lx - 16, gy - 92, 32, 32, C.amber); ctx.globalAlpha = 1; }
+  }
+}
+function drawTower() {
+  const n = state.floors.length, dang = clamp((Math.abs(state.leanShown) / tune.lean_limit - 0.6) / 0.4, 0, 1) * (0.55 + 0.45 * Math.sin(state.t * 9)) * 0.35;
+  for (let i = 0; i < n; i++) {
+    const f = state.floors[i], cx = X(f.wx + shearAt(f.wy0 + f.h / 2)), yb = Y(f.wy0);
+    if (yb - f.h > H + 40 || yb < -60) continue;
+    let rip = 0; if (state.rippleT >= 0) rip = Math.max(0, 1 - Math.abs(state.rippleT * tune.ripple_speed - (n - 1 - i)) / 2.2) * state.rippleAmp;
+    drawFloorShape(cx, yb, f.w, f.h * (1 - 0.16 * f.sq), f.kind, Math.max(f.glow, rip), f.key, i > 0 ? dang : 0);
+  }
+}
+function drawLoose() {
+  for (const p of state.loose) { ctx.save(); ctx.translate(X(p.wx), Y(p.wy)); ctx.rotate(p.ang); drawFloorShape(0, p.h / 2, p.w, p.h, p.kind, 0.1, 7); ctx.restore(); }
+}
+function drawCrane() {
+  rect(40, 24, W - 80, 10, C.rail); rect(40, 34, W - 80, 3, '#17143a');
+  for (let lx = 70; lx < W - 60; lx += 90) rect(lx, 27, 5, 4, C.amber);
+  rrect(W / 2 - 26, 30, 52, 22, 5, '#3a2f80'); rect(W / 2 - 20, 52, 8, 5, '#17143a'); rect(W / 2 + 12, 52, 8, 5, '#17143a');
+  const b = state.block;
+  if (!b) return;
+  if (b.st === 'hang') {
+    const th = b.theta, L = tune.swing_len, s = 1 - Math.pow(1 - b.grow, 3);
+    const cxs = W / 2 + L * Math.sin(th), cys = PIVOT_Y + L * Math.cos(th), r2 = L - b.h * 0.5 * s;
+    ctx.strokeStyle = '#d6cff5'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(W / 2, PIVOT_Y); ctx.lineTo(W / 2 + r2 * Math.sin(th), PIVOT_Y + r2 * Math.cos(th)); ctx.stroke();
+    // the aim line: it turns amber when a drop right now would snap
+    const off = b.wx - topEffX(), tol = tune.perfect_tol_frac * b.w * state.mods.tolMul, inWin = b.wild || Math.abs(off) <= tol;
+    const ty = Y(topFloor().wy0 + topFloor().h), startY = cys + b.h * 0.5 * s;
+    ctx.save(); ctx.setLineDash([6, 8]); ctx.strokeStyle = inWin ? C.amberHot : 'rgba(255,243,214,0.2)'; ctx.lineWidth = inWin ? 3 : 2;
+    ctx.beginPath(); ctx.moveTo(cxs, startY); ctx.lineTo(cxs, ty); ctx.stroke(); ctx.restore();
+    ctx.save(); ctx.translate(cxs, cys); ctx.rotate(-th); ctx.scale(s, s);
+    drawFloorShape(0, b.h / 2, b.w, b.h, b.kind, (b.wild ? 0.7 : 0.25) + (inWin ? 0.25 : 0), 1000 + state.drops); ctx.restore();
+    poly([[cxs + (L - b.h * 0.5) * 0 - 7, cys - b.h * 0.5 * s - 2], [cxs + 7, cys - b.h * 0.5 * s - 2], [cxs, cys - b.h * 0.5 * s - 12]], '#d6cff5');
+  } else {
+    ctx.save(); ctx.translate(X(b.wx), Y(b.wy)); ctx.rotate(b.ang); drawFloorShape(0, b.h / 2, b.w, b.h, b.kind, 0.3, 1000 + state.drops); ctx.restore();
+  }
+}
+function drawFx() {
+  for (const p of state.parts) { const a = clamp(p.life / 0.6, 0, 1); ctx.globalAlpha = a; ctx.save(); ctx.translate(X(p.wx), Y(p.wy)); ctx.rotate(p.life * 6); rect(-p.sz / 2, -p.sz / 2, p.sz, p.sz, p.col); ctx.restore(); }
+  ctx.globalAlpha = 1;
+  for (const p of state.pops) { const a = 1 - Math.pow(p.t / p.max, 2), sc = 1 + Math.max(0, 0.3 - p.t) * 1.5; ctx.globalAlpha = clamp(a, 0, 1); ctx.save(); ctx.translate(X(p.wx), Y(p.wy)); ctx.scale(sc, sc); text(p.s, 0, 0, p.size, p.col, 'center', 'bold'); ctx.restore(); }
+  ctx.globalAlpha = 1;
+}
+function drawWorld() {
+  const sh = state.shake;
+  ctx.save(); ctx.translate(Math.sin(state.t * 93) * sh, Math.cos(state.t * 77) * sh);
+  drawBackdrop(); drawTower(); drawLoose(); drawCrane(); drawFx();
+  ctx.restore();
+}
+function hintNow() {
+  if (state.phase !== 'play') return null;
+  if (Math.abs(state.lean) > tune.lean_limit * 0.6) return { t: 'Aim the other way', c: C.coral };
+  if (state.drops === 0) return { t: 'Tap to drop', c: C.cream };
+  if (state.drops < 3) return { t: 'Land it centered', c: C.cream };
+  if (state.height < 6 && state.combo === 0) return { t: 'Hit the middle', c: C.cream };
+  return null;
+}
+function drawHUD() {
+  const best = Math.max(state.best, state.height);
+  text('HEIGHT', 28, 32, 18, C.mist, 'left', 'bold');
+  text(`${state.height}`, 26, 82, 68, C.amberHot, 'left', 'bold');
+  text(`BEST ${best}`, 28, 134, 22, C.mist, 'left');
+  text('SCORE', W - 28, 32, 18, C.mist, 'right', 'bold');
+  text(`${Math.round(state.scoreShown)}`, W - 28, 70, 40, C.cream, 'right', 'bold');
+  const mult = 1 + state.combo * tune.combo_step * state.mods.comboStep;
+  text(state.combo > 0 ? `COMBO x${mult.toFixed(2).replace(/0$/, '')}` : 'COMBO x1', W - 28, 112, 22, state.combo > 0 ? C.amber : C.mist, 'right', 'bold');
+  for (let i = 0; i < Math.max(tune.lives, state.lives); i++) drawLantern(W - 40 - i * 40, 160, 15, i < state.lives);
+  const hint = hintNow();
+  if (hint) { ctx.font = `bold 28px ${FONT}`; const tw = ctx.measureText(hint.t).width + 36; panel(W / 2 - tw / 2, 108, tw, 44, 'rgba(14,11,40,0.7)', null, 14); text(hint.t, W / 2, 131, 28, hint.c, 'center', 'bold'); }
+  if (state.banner) { text(state.banner.text, W / 2, 200, 40, C.amberHot, 'center', 'bold'); }
+  // the lean gauge: the needle leaves the middle as the tower bends; the red ends topple it
+  const gx = W / 2, gy = H - 38, hw = 170, k = clamp(state.leanShown / tune.lean_limit, -1, 1), nc = Math.abs(k) > 0.6 ? C.coral : C.amberHot;
+  text('LEAN', gx - hw - 18, gy, 20, C.mist, 'right', 'bold');
+  rect(gx - hw, gy - 7, hw * 2, 14, 'rgba(255,255,255,0.12)'); rect(gx - hw * 0.6, gy - 7, hw * 1.2, 14, 'rgba(255,179,71,0.35)');
+  rect(gx - hw, gy - 7, hw * 0.4, 14, 'rgba(255,107,107,0.5)'); rect(gx + hw * 0.6, gy - 7, hw * 0.4, 14, 'rgba(255,107,107,0.5)');
+  rect(gx - 1, gy - 12, 2, 24, C.cream);
+  poly([[gx + k * hw, gy - 11], [gx + k * hw - 8, gy - 24], [gx + k * hw + 8, gy - 24]], nc); poly([[gx + k * hw, gy + 11], [gx + k * hw - 8, gy + 24], [gx + k * hw + 8, gy + 24]], nc);
+  for (let i = 0; i < state.relics.length; i++) drawRelicIcon(state.relics[i], 40 + i * 42, H - 40, 15);
+  text('P pause   M mute', W - 24, H - 26, 18, C.mist, 'right');
+}
+function drawDraft() {
+  const d = state.draft; if (!d) return;
+  ctx.fillStyle = 'rgba(14,11,40,0.74)'; ctx.fillRect(0, 0, W, H);
+  text('Pick a relic', W / 2, 96, 56, C.cream, 'center', 'bold');
+  if (d.bonus) text('Streak bonus: extra choice', W / 2, 146, 26, C.amber, 'center', 'bold');
+  d.opts.forEach((id, i) => {
+    const r = cardRect(i, d.opts.length), sel = i === d.sel, cx = r.x + r.w / 2;
+    panel(r.x, r.y - (sel ? 10 : 0), r.w, r.h, sel ? '#33297a' : '#241d4d', sel ? C.amberHot : '#5b4f95', 18, sel ? 5 : 3);
+    const oy = sel ? -10 : 0;
+    ctx.globalAlpha = 0.18; rect(cx - 70, r.y + 28 + oy, 140, 120, C.amber); ctx.globalAlpha = 1;
+    drawRelicIcon(id, cx, r.y + 88 + oy, 46, sel ? C.amberHot : C.amber);
+    text(RELICS[id].name, cx, r.y + 190 + oy, 30, C.cream, 'center', 'bold');
+    wrapLines(RELICS[id].line, 22).forEach((ln, j) => text(ln, cx, r.y + 232 + oy + j * 26, 21, '#d6cff5'));
+    text(`[${i + 1}]`, cx, r.y + 302 + oy, 24, C.amber, 'center', 'bold');
+  });
+  text('Arrows + Space, or click', W / 2, 590, 24, C.mist);
+}
+function drawEnd() {
+  ctx.fillStyle = 'rgba(14,11,40,0.66)'; ctx.fillRect(0, 0, W, H);
+  const pw = 560, ph = 440, px = (W - pw) / 2, py = 140;
+  panel(px, py, pw, ph, 'rgba(36,29,77,0.96)', C.amber, 22, 4);
+  text(state.endReason === 'topple' ? 'The spire fell' : 'Out of lives', W / 2, py + 52, 46, C.cream, 'center', 'bold');
+  text('HEIGHT', W / 2, py + 112, 20, C.mist, 'center', 'bold');
+  text(`${state.height}`, W / 2, py + 170, 78, C.amberHot, 'center', 'bold');
+  text(state.newBest ? 'New best!' : `Best ${state.best}`, W / 2, py + 226, 30, state.newBest ? C.amberHot : C.mist, 'center', 'bold');
+  text(`Score ${state.score}`, W / 2, py + 270, 28, C.cream);
+  text(`Best combo x${state.bestCombo}`, W / 2, py + 306, 24, C.mist);
+  if (state.relics.length) { const x0 = W / 2 - (state.relics.length - 1) * 24; state.relics.forEach((id, i) => drawRelicIcon(id, x0 + i * 48, py + 352, 17)); }
+  else text('No relics this time', W / 2, py + 352, 22, C.mist);
+  if (state.overT > 0.3) text('Space: climb again', W / 2, py + 406, 28, C.amber, 'center', 'bold');
+}
+
+// ---- Scenes: title, play, pause, over; figures lists every drawn figure for the outline check ----
+const DEMO = [{ kind: 'hall', dx: 0 }, { kind: 'arch', dx: 8 }, { kind: 'bay', dx: -6 }, { kind: 'crown', dx: 4 }, { kind: 'dome', dx: -3 }];
+function drawFiguresSheet() {
+  state.cam.y = 0; state.cam.x = 0; state.leanShown = 0; state.swayX = 0;
+  drawBackdrop();
+  rect(0, 0, W, H, 'rgba(14,11,40,0.78)');
+  text('Floors and relics', W / 2, 34, 28, C.cream, 'center', 'bold');
+  const kinds = ['base', ...KINDS];
+  kinds.forEach((k, i) => { const cx = 120 + i * 208; drawFloorShape(cx, 190, k === 'base' ? 150 : 132, k === 'base' ? 58 : 46, k, 0.1, i + 3); text(KIND_NAME[k], cx, 232, 20, C.cream); });
+  drawLantern(120, 292, 30, true); text('Life lantern', 120, 336, 20, C.cream);
+  RELIC_IDS.forEach((id, i) => {
+    const row = Math.floor(i / 6), col = i % 6, cx = 160 + col * 192, cy = 440 + row * 128;
+    drawRelicIcon(id, cx, cy, 32); text(RELICS[id].name, cx, cy + 56, 19, C.cream);
+  });
+}
+const scenes = {
+  figures: {
+    update(dt) { state.t += dt; },
+    draw() { drawFiguresSheet(); },
+  },
+  title: {
+    update(dt) {
+      state.t += dt;
+      if (actionPressed() || pressed('Enter')) { reset(); scene = 'play'; sfx.start(); }
+    },
+    draw() {
+      state.cam.x = 0; state.cam.y = 0; state.leanShown = 0; state.swayX = 0;
+      drawBackdrop();
+      const tx = 980; // a small sample tower with a block swinging above it
+      let yb = GROUND_Y; drawBase(tx, yb, 190, 58); yb -= 58;
+      DEMO.forEach((d, i) => { drawFloorShape(tx + d.dx, yb, 130, 46, d.kind, 0.15, i + 5); yb -= 46; });
+      const th = 0.45 * Math.sin(state.t * 1.6), L = 260, cxs = tx + L * Math.sin(th), cys = 70 + L * Math.cos(th);
+      rect(tx - 160, 24, 320, 10, C.rail); rrect(tx - 24, 30, 48, 22, 5, '#3a2f80');
+      ctx.strokeStyle = '#d6cff5'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(tx, 62); ctx.lineTo(tx + (L - 23) * Math.sin(th), 62 + (L - 23) * Math.cos(th)); ctx.stroke();
+      ctx.save(); ctx.translate(cxs, cys - 8); ctx.rotate(-th); drawFloorShape(0, 23, 130, 46, 'dome', 0.4, 99); ctx.restore();
+      text('BABEL STACK', 80, 170, 96, C.cream, 'left', 'bold');
+      text('Gravity Guild', 84, 250, 48, C.amberHot, 'left', 'bold');
+      text('Space or click: drop the block', 84, 360, 30, C.cream, 'left');
+      text('Snap it dead centre to ring the chime', 84, 404, 26, C.mist, 'left');
+      text('Every 5 floors, pick a relic', 84, 444, 26, C.mist, 'left');
+      text('P: pause     M: mute', 84, 490, 24, C.mist, 'left');
+      if (Math.floor(state.t * 1.8) % 2 === 0) text('Press Space or click to start', 84, 580, 34, C.amberHot, 'left', 'bold');
+    },
+  },
+  play: {
+    update(dt) {
+      if (pressed('KeyP') || pressed('Escape')) { scene = 'pause'; return; }
+      state.t += dt;
+      simulate(dt);
+    },
+    draw() {
+      drawWorld(); drawHUD();
+      if (state.phase === 'draft') drawDraft();
+    },
+  },
+  pause: {
+    update() { if (pressed('KeyP') || pressed('Escape')) scene = 'play'; },
+    draw() { scenes.play.draw(); ctx.fillStyle = 'rgba(14,11,40,0.6)'; ctx.fillRect(0, 0, W, H); text('Paused', W / 2, H / 2 - 10, 64, C.cream, 'center', 'bold'); text('P: resume', W / 2, H / 2 + 50, 28, C.mist); },
+  },
+  over: {
+    update(dt) {
+      state.t += dt; state.overT += dt; ambient(dt);
+      if (state.overT > 0.3 && (actionPressed() || pressed('Enter') || pressed('KeyR'))) { reset(); scene = 'play'; sfx.start(); }
+    },
+    draw() { drawWorld(); drawEnd(); },
+  },
+};
+
+// ---- Loop: fixed step, frame time clamped ---------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear(); pointerHit = null;
+}
+let last, acc = 0, ALPHA = 1; // ALPHA: how far the frame is between the last two steps
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now; // a stall never fast-forwards the game
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP; // draw between steps, so the view never judders
+  drawFrame();
+}
+function drawFrame() { scenes[scene].draw(); }
+function frame() { tick(); requestAnimationFrame(frame); }
+// A headless browser on a time budget runs timers but almost no animation frames: a timer
+// ticks when no frame has come for 100 ms on a visible page; a hidden tab stays paused.
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+// ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; }, // the loop steps; a check empties it
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

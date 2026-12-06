@@ -1,0 +1,24 @@
+L1	pass	evidence/figures.png	Flat filled slabs with a top and right face, lit windows, three skyline layers; each floor kind (hall, arch, bay, crown, dome, base) has its own outline; no image files, no emoji
+L2	pass	evidence/play.png	Indigo dusk sky, amber windows and combo glow, stone-teal floors, coral for danger and misses, cream highlights
+L3	pass	index.html:349	A snap starts a glow that runs down every floor (drawn at index.html:572); seen in the code, not caught mid-run in a screenshot
+L4	pass	evidence/draft.png	Relic picks (draft.png), a score that counts up (index.html:627) and a clean diorama (play.png); the drop verb only from one-tap stackers
+L5	pass	evidence/play.png	Fixed oblique tilt (every slab shows a top and a side face); the view follows the tower top (cam_follow in config.js)
+F1	pass	index.html:320	Swinging block, drop with gravity, offset decides snap, lean and sway; play.png shows a block on the tower
+F2	pass	index.html:348	Snap gives a 40 ms hit-stop, glow ripple, PERFECT xN pop and +points; draft.png shows combo x2.25. The chime climb is wired (sfx.perfect) but not heard here
+F3	pass	evidence/over.png	3 lantern lives, a miss costs one (index.html:364), a topple ends the run (index.html:377); over.png shows the end screen with Space: climb again
+F4	pass	evidence/draft.png	Draft of 3 (4 on a streak) every 5 floors with 12 relics (index.html:195); after-pick.png shows the pick. The effect on screen is a banner and a HUD icon, not a big flourish
+F5	pass	index.html:254	Swing quickens after floor 5 (omega) and blocks narrow after floor 5 (blockWidth, index.html:259); not played up to those floors in the check
+F6	pass	evidence/over.png	Best height saved in localStorage (index.html:217), shown as BEST beside HEIGHT in play.png and as New best! in over.png
+F7	not_assessed	index.html:96	The dusk skyline look is seen in play.png; the Web Audio chimes and sounds are written (index.html:96 to 113) but no one has heard them here
+M1	pass	index.html:616	Hint Tap to drop shows before the first drop (hintNow); a block swings over the stone base in play.png
+M2	pass	evidence/draft.png	Near-centre drops snap (combo x2.25 in draft.png), off-centre drops add lean (index.html:340); hints Land it centered and Hit the middle (index.html:617). Chime steps not heard
+M3	pass	index.html:254	The swing quickens from floor 5 and the tower sways from the first off-centre drop (index.html:287); wind joins after floor 8 (index.html:249)
+M4	pass	evidence/draft.png	At floor 5 the draft opens with 3 or 4 cards; Wide Load reads Blocks are 18% wider, not the brief's wording
+M5	pass	evidence/after-pick.png	Counterweight! banner and the relic icon bottom-left; the pick changes the mods the next block reads (index.html:400 and 212)
+M6	not_assessed	evidence/after-pick.png	A feel line: whether the pick pays off is the player's to say after play
+M7	not_assessed	-	The brief line is only a provisional mark, so there is nothing to check
+C1	pass	index.html:254	Swing quickening, narrower blocks and wind all start around floors 5 to 8 and lean is full by floor 8 (lean_ease_floors); not played to floors 8 to 10 in the check
+C2	pass	evidence/over.png	A miss costs a life (index.html:364); topple at lean 1.0 (index.html:361); over.png shows Out of lives
+C3	pass	evidence/over.png	End screen shows height, best (New best!), score, best combo and relics; Space restarts straight away (climb again)
+C4	pass	index.html:203	Later floors are harsher (index.html:254, 259) and relics trade risk for reward, such as Glass Cannon: swing 25% faster, score x2
+C5	not_assessed	-	The brief line is only a provisional mark, so there is nothing to check

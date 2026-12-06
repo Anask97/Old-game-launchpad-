@@ -1,0 +1,141 @@
+# The one-shot's small check (check-run/1).
+# Written by one-shot-check.sh --record: the results are /prototype's reading of
+# evidence/self-check.tsv; never edited by hand.
+kind: check-run/1
+engine: web
+browser: "HeadlessChrome/158.0.0.0"
+time: "2026-12-06 10:14:35"
+checks:
+  - id: boots
+    result: pass
+    evidence:
+      - "evidence/self-check.tsv"
+  - id: shot
+    result: pass
+    evidence:
+      - "evidence/play.png"
+  - id: outlines
+    result: pass
+    evidence:
+      - "evidence/figures.png"
+  - id: brief-words
+    result: pass
+    evidence:
+      - "evidence/brief-words.tsv"
+  - id: emoji
+    result: pass
+    evidence:
+      - "evidence/self-check.tsv"
+  - id: nearest-game
+    result: pass
+    evidence:
+      - "evidence/nearest-game.txt"
+brief_checklist:
+  - id: L1
+    result: pass
+    evidence: "evidence/figures.png"
+    item: "Look: flat-vector 2.5D skyline diorama at dusk, drawn as 2D layers with depth and parallax under a fixed tilted view that rises with the tower. Floors are blocky slabs with lit windows, each floor type with its own silhouette. Every figure is drawn in code: no emoji, no plain circles, no generated images. *(provisional)*"
+  - id: L2
+    result: pass
+    evidence: "evidence/play.png"
+    item: "Palette: indigo dusk sky (background, narrow range) · warm amber windows and combo glow (player and reward) · stone-teal floors (ground) · coral red (danger and misses) · cream highlights. Shadows cooler, lights warmer. *(provisional)*"
+  - id: L3
+    result: pass
+    evidence: "index.html:349"
+    item: "Signature: a lantern glow that ripples down the whole tower on a combo."
+  - id: L4
+    result: pass
+    evidence: "evidence/draft.png"
+    item: "References: one-tap stackers (the drop verb only), Balatro (relic picks and counting-up scores), Thronefall (clean diorama)."
+  - id: L5
+    result: pass
+    evidence: "evidence/play.png"
+    item: "View: 2.5D · Camera: fixed tilt, rising with the tower"
+  - id: F1
+    result: pass
+    evidence: "index.html:320"
+    item: "One-tap swinging-block drop with offset, lean and sway physics"
+  - id: F2
+    result: pass
+    evidence: "index.html:348"
+    item: "Perfect-snap combo: 40 ms hit-stop, climbing chime, glow ripple, score pops with a multiplier"
+  - id: F3
+    result: pass
+    evidence: "evidence/over.png"
+    item: "3 lives, miss and topple rules, instant restart"
+  - id: F4
+    result: pass
+    evidence: "evidence/draft.png"
+    item: "Relic draft: pick 1 of 3 every 5 floors, about 10 rule-bending relics with flashy effects"
+  - id: F5
+    result: pass
+    evidence: "index.html:254"
+    item: "Difficulty curve: the swing speeds up and the safe landing narrows with height"
+  - id: F6
+    result: pass
+    evidence: "evidence/over.png"
+    item: "Best height kept between visits, shown beside the current height"
+  - id: F7
+    result: not_run
+    mark: not assessed
+    why: "The dusk skyline look is seen in play.png; the Web Audio chimes and sounds are written (index.html:96 to 113) but no one has heard them here"
+    evidence: "index.html:96"
+    item: "Dusk skyline look with procedural chimes and sounds (Web Audio)"
+  - id: M1
+    result: pass
+    evidence: "index.html:616"
+    item: "A block swings over a stone base and a hint reads \"Tap to drop\"."
+  - id: M2
+    result: pass
+    evidence: "evidence/draft.png"
+    item: "Floors 1–4 teach by doing: a near-centre landing snaps with hit-stop, the chime climbs one step per snap, and an off-centre landing makes the tower lean."
+  - id: M3
+    result: pass
+    evidence: "index.html:254"
+    item: "By 30 seconds the swing quickens and the tower sways."
+  - id: M4
+    result: pass
+    evidence: "evidence/draft.png"
+    item: "At floor 5 the first relic draft opens: pick 1 of 3, such as \"Wide Load: your next floor can't narrow\"."
+  - id: M5
+    result: pass
+    evidence: "evidence/after-pick.png"
+    item: "The very next drop obeys it."
+  - id: M6
+    result: not_run
+    mark: not assessed
+    why: "A feel line: whether the pick pays off is the player's to say after play"
+    evidence: "evidence/after-pick.png"
+    item: "That is the first payoff, and where the arcade and relic halves meet."
+  - id: M7
+    result: not_run
+    mark: not assessed
+    why: "The brief line is only a provisional mark, so there is nothing to check"
+    item: "*(provisional)*"
+  - id: C1
+    result: pass
+    evidence: "index.html:254"
+    item: "Trouble starts around floors 8–10: the swing speeds up, the safe landing narrows, and the sway grows."
+  - id: C2
+    result: pass
+    evidence: "evidence/over.png"
+    item: "A block that misses costs 1 of 3 lives, and a toppled tower ends the run."
+  - id: C3
+    result: pass
+    evidence: "evidence/over.png"
+    item: "A loss shows your height, your best and your relics, and one tap restarts in under 2 seconds."
+  - id: C4
+    result: pass
+    evidence: "index.html:203"
+    item: "Later floors get harsher, and relics trade risk for reward."
+  - id: C5
+    result: not_run
+    mark: not assessed
+    why: "The brief line is only a provisional mark, so there is nothing to check"
+    item: "*(provisional)*"
+measures:
+  - id: step-time
+    value: 1.600
+    unit: ms
+    by: browser
+    detail: "mean 0.022 ms, slowest 1.600 ms, 286 steps"
