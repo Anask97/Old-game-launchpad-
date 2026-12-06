@@ -133,8 +133,8 @@ window.CONFIG = {
   harder_leanview: { value: 0, min: 0, max: 1, step: 1 },
 
   // ---- Sky: the backdrop climbs from dusk to night to space ---------------------------------
-  sky_night_floor: { value: 10, min: 1, max: 60, step: 1 },       // floor where the dusk has fully turned to night
-  sky_space_floor: { value: 24, min: 5, max: 120, step: 1 },      // floor where the sky has become space (matches the Space zone)
+  sky_night_floor: { value: 12, min: 1, max: 60, step: 1 },       // floor where the dusk has fully turned to night
+  sky_space_floor: { value: 20, min: 5, max: 120, step: 1 },      // floor where the sky has become space (matches the Space zone)
 
   // ---- Juice and camera ------------------------------------------------------------------
   shake_perfect: { value: 3, min: 0, max: 20, step: 1 },          // px of screen shake
@@ -157,8 +157,8 @@ window.CONFIG = {
   wind_sway: { value: 2.6, min: 0, max: 10, step: 0.1 },          // how hard the wind pushes the tower's sway at full wind
 
   // ---- Altitude zones: City -> Storm -> Space, each its own look and surprise -------------
-  zone1_floor: { value: 10, min: 2, max: 80, step: 1 },           // enter the Storm zone (matches the night sky)
-  zone2_floor: { value: 24, min: 4, max: 120, step: 1 },          // enter the Space zone
+  zone1_floor: { value: 12, min: 2, max: 80, step: 1 },           // enter the Storm zone (matches the night sky)
+  zone2_floor: { value: 20, min: 4, max: 120, step: 1 },          // enter the Space zone
   storm_wind_mul: { value: 1.8, min: 1, max: 4, step: 0.1 },      // the Storm zone multiplies the wind
   storm_lightning_gap: { value: 5.5, min: 1, max: 20, step: 0.5 },// s between lightning strikes in the Storm
   lightning_knock: { value: 0.22, min: 0, max: 1, step: 0.02 },   // lean a nearby strike adds

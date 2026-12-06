@@ -101,6 +101,17 @@ function startAudio() {
     audio = { ac, out, nb };
   }
   if (audio.ac.state === 'suspended') audio.ac.resume();
+  // Phones keep Web Audio muted until a sound actually plays inside the tap itself; resume() alone
+  // is not enough on iOS. This runs in the pointerdown/keydown handler, so kick a one-sample silent
+  // buffer here to truly unlock it. Without this the game is silent on a phone.
+  if (!audio.unlocked) {
+    try {
+      const u = audio.ac.createBufferSource();
+      u.buffer = audio.ac.createBuffer(1, 1, audio.ac.sampleRate);
+      u.connect(audio.ac.destination); u.start(0);
+      audio.unlocked = true;
+    } catch (e) { /* older browsers: resume() above is the best we can do */ }
+  }
 }
 function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
 addEventListener('tune', () => setMuted(muted)); // the tweak panel (an add-on), when added, moved a value: the volume follows
@@ -662,23 +673,34 @@ function drawWindows(x0, yt, w, h, kind, key, glow, occ) {
     if (kind === 'arch') { ctx.fillRect(cx - ww / 2, wy + 8, ww, wh - 8); ctx.beginPath(); ctx.arc(cx, wy + 8, ww / 2, Math.PI, 0); ctx.fill(); }
     else if (kind === 'dome' || kind === 'bay') { ctx.beginPath(); ctx.arc(cx, wy + wh / 2, 9, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#17143a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx - 9, wy + wh / 2); ctx.lineTo(cx + 9, wy + wh / 2); ctx.moveTo(cx, wy + wh / 2 - 9); ctx.lineTo(cx, wy + wh / 2 + 9); ctx.stroke(); }
     else ctx.fillRect(cx - ww / 2, wy, ww, wh);
-    // a resident at the lit window: a dark silhouette on the warm pane; they cheer when the floor has just landed
-    if (occ && lit && kind !== 'crown' && hash(key * 31 + j * 17) < 82) {
-      const col = '#241a42', bob = cheer > 0.1 ? Math.sin(state.t * 13 + j * 1.9) * 1.7 * cheer : 0;
-      ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
-      if (kind === 'dome' || kind === 'bay') {                                     // a head peeking in the round porthole
-        const pcy = wy + wh / 2;
-        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx, pcy + 2 - bob, 3, 0, 6.28); ctx.fill();
-        if (cheer > 0.15) { ctx.beginPath(); ctx.moveTo(cx - 3, pcy + 1); ctx.lineTo(cx - 5.5, pcy - 5); ctx.moveTo(cx + 3, pcy + 1); ctx.lineTo(cx + 5.5, pcy - 5); ctx.stroke(); } // arms up
-      } else {                                                                      // a full figure in a rectangular or arched window
-        const baseY = wy + wh - 1 + bob;
-        rrect(cx - 2.6, baseY - 9, 5.2, 9, 2.3, col);                              // body
-        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx, baseY - 11, 2.3, 0, 6.28); ctx.fill(); // head
-        ctx.beginPath();
-        if (cheer > 0.15) { const a = 11 + cheer * 3; ctx.moveTo(cx - 2, baseY - 7); ctx.lineTo(cx - 4.5, wy + wh - a); ctx.moveTo(cx + 2, baseY - 7); ctx.lineTo(cx + 4.5, wy + wh - a); } // arms up, waving
-        else { ctx.moveTo(cx - 2, baseY - 7); ctx.lineTo(cx - 3.4, baseY - 2); ctx.moveTo(cx + 2, baseY - 7); ctx.lineTo(cx + 3.4, baseY - 2); }                                      // arms down
+    // a resident seen inside the lit window: a warm-lit little figure, livelier when the floor just landed
+    if (occ && lit && kind !== 'crown' && hash(key * 31 + j * 17) < 86) {
+      const ps = hash(key * 29 + j * 23 + 5);
+      const tone = ['#241a42', '#2d2150', '#1d1636', '#352757'][ps & 3];          // a little variety of dark warms
+      const rim = 'rgba(255,205,130,0.55)';                                        // warm edge light from the room behind them
+      const sc = (ps % 5) === 0 ? 0.72 : 1;                                        // a few children, smaller
+      const jump = cheer > 0.1 ? Math.max(0, Math.sin(state.t * 11 + j * 2.1)) * 2.4 * cheer : 0; // a hop when cheering
+      const sway = cheer > 0.1 ? 0 : Math.sin(state.t * 1.6 + j * 1.3 + key) * 0.5; // idle sway
+      ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      if (kind === 'dome' || kind === 'bay') {                                     // head and shoulders peeking in the round porthole
+        const pcy = wy + wh / 2, hx = cx + sway;
+        rrect(hx - 4 * sc, pcy + 2 - jump, 8 * sc, 6, 2.5, tone);                  // shoulders
+        ctx.fillStyle = tone; ctx.beginPath(); ctx.arc(hx, pcy - 1 - jump, 3.1 * sc, 0, 6.28); ctx.fill(); // head
+        ctx.strokeStyle = rim; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.arc(hx - 1, pcy - 1.8 - jump, 3.1 * sc, Math.PI * 1.05, Math.PI * 1.7); ctx.stroke(); // rim light
+        ctx.strokeStyle = tone; ctx.lineWidth = 1.7 * sc;
+        if (cheer > 0.15) { ctx.beginPath(); ctx.moveTo(hx - 3 * sc, pcy - jump); ctx.lineTo(hx - 6 * sc, pcy - 6 - jump); ctx.moveTo(hx + 3 * sc, pcy - jump); ctx.lineTo(hx + 6 * sc, pcy - 6 - jump); ctx.stroke(); } // arms up in a V
+      } else {                                                                      // a full figure standing at the window
+        const hx = cx + sway, hipY = wy + wh - 1.5 - jump;
+        ctx.fillStyle = tone;                                                       // torso: shoulders wider than the waist
+        ctx.beginPath(); ctx.moveTo(hx - 3.4 * sc, hipY - 9); ctx.lineTo(hx + 3.4 * sc, hipY - 9); ctx.lineTo(hx + 2.4 * sc, hipY); ctx.lineTo(hx - 2.4 * sc, hipY); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.arc(hx, hipY - 11.4, 2.7 * sc, 0, 6.28); ctx.fill();   // head
+        ctx.strokeStyle = rim; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.arc(hx - 0.8, hipY - 12, 2.7 * sc, Math.PI * 1.02, Math.PI * 1.75); ctx.stroke(); // warm rim on head/shoulder
+        ctx.strokeStyle = tone; ctx.lineWidth = 1.7 * sc; ctx.beginPath();
+        if (cheer > 0.15) { const a = 10 + cheer * 4; ctx.moveTo(hx - 2.6 * sc, hipY - 7); ctx.lineTo(hx - 5.2 * sc, hipY - a); ctx.moveTo(hx + 2.6 * sc, hipY - 7); ctx.lineTo(hx + 5.2 * sc, hipY - a); } // both arms up, waving
+        else { ctx.moveTo(hx - 2.8 * sc, hipY - 7.5); ctx.lineTo(hx - 3.8 * sc, hipY - 1.5); ctx.moveTo(hx + 2.8 * sc, hipY - 7.5); ctx.lineTo(hx + 3.8 * sc, hipY - 1.5); } // arms at the sides
         ctx.stroke();
       }
+      ctx.restore();
     }
   }
 }
@@ -754,6 +776,44 @@ function drawRelicIcon(id, x, y, s, a = C.amber) { // each relic has its own sil
 }
 
 // ---- Drawing: backdrop, tower, crane, effects, interface -----------------------------------
+// A floating astronaut and a passing spacecraft, drawn in code — the payoff for reaching the void.
+function drawSpaceLife(space, camY) {
+  const a = Math.min(1, (space - 0.25) / 0.5);
+  // spacecraft: drifts slowly across the upper sky and wraps around
+  const period = 46, u = (state.t % period) / period;
+  const sx = -120 + u * (W + 240), sy = 96 + camY * 0.02 + Math.sin(state.t * 0.5) * 6;
+  ctx.save(); ctx.translate(sx, sy); ctx.globalAlpha = a; ctx.rotate(0.08);
+  const fl = 0.6 + 0.4 * Math.sin(state.t * 22);                                   // thruster flicker
+  poly([[-34, 0], [-54 - fl * 8, -3], [-54 - fl * 8, 3]], `rgba(120,210,255,${0.5 * fl})`);
+  poly([[-34, 0], [-46 - fl * 5, -1.6], [-46 - fl * 5, 1.6]], `rgba(255,214,150,${0.85 * fl})`);
+  poly([[-18, -5], [-30, -15], [-10, -6]], '#3a4f72');                             // fins
+  poly([[-18, 5], [-30, 15], [-10, 6]], '#2b3c5a');
+  rrect(-34, -8, 64, 16, 8, '#c9d6e6');                                           // body
+  rrect(-34, 0, 64, 8, 4, '#9aa9bf');                                             // underside shade
+  poly([[30, -8], [44, 0], [30, 8]], '#e4ecf6');                                   // nose cone
+  ctx.fillStyle = '#7fd4ff'; ctx.beginPath(); ctx.ellipse(12, -1, 7, 4.5, 0, 0, 6.28); ctx.fill(); // cockpit
+  ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.beginPath(); ctx.ellipse(14, -2.4, 2.2, 1.3, 0, 0, 6.28); ctx.fill();
+  rect(-22, -1, 36, 2, '#e24b6b');                                                // stripe
+  for (let i = 0; i < 3; i++) { ctx.fillStyle = '#7fd4ff'; ctx.beginPath(); ctx.arc(-18 + i * 9, -3.5, 1.5, 0, 6.28); ctx.fill(); }
+  ctx.restore();
+  // astronaut: tumbles slowly and drifts, with a little tether
+  const dx = W * 0.26 + Math.sin(state.t * 0.17) * 40, dy = 210 + camY * 0.03 + Math.cos(state.t * 0.21) * 26;
+  ctx.save(); ctx.translate(dx, dy); ctx.globalAlpha = a; ctx.rotate(Math.sin(state.t * 0.25) * 0.5 + state.t * 0.12); ctx.scale(1.35, 1.35);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = `rgba(200,210,225,${0.5 * a})`; ctx.lineWidth = 1.4;           // tether
+  ctx.beginPath(); ctx.moveTo(-6, 10); ctx.quadraticCurveTo(-24, 20, -40, 16); ctx.stroke();
+  const suit = '#e8edf4', shade = '#b9c3d2';
+  ctx.strokeStyle = suit; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(-5, 2); ctx.lineTo(-13, -3); ctx.moveTo(5, 2); ctx.lineTo(14, 5); ctx.stroke();    // arms
+  ctx.beginPath(); ctx.moveTo(-3, 10); ctx.lineTo(-7, 20); ctx.moveTo(4, 10); ctx.lineTo(9, 19); ctx.stroke();   // legs
+  rrect(-7, -5, 7, 14, 2, shade);                                                  // backpack
+  rrect(-5, -6, 12, 16, 5, suit);                                                  // body
+  rrect(1, -6, 6, 16, 5, shade);
+  ctx.fillStyle = suit; ctx.beginPath(); ctx.arc(1, -10, 7, 0, 6.28); ctx.fill();  // helmet
+  ctx.fillStyle = '#12213a'; ctx.beginPath(); ctx.arc(2, -10, 4.6, 0, 6.28); ctx.fill();            // visor
+  ctx.fillStyle = 'rgba(150,215,255,0.9)'; ctx.beginPath(); ctx.arc(3.4, -11.4, 1.7, 0, 6.28); ctx.fill(); // glint
+  ctx.restore();
+}
 function drawBackdrop() {
   const camY = state.cam.y, h = state.height;
   // two climbing blends: dusk -> night by sky_night_floor, then night -> space by sky_space_floor
@@ -776,6 +836,7 @@ function drawBackdrop() {
     ctx.beginPath(); ctx.arc(ecx, ecy, er, 0, 7); ctx.fillStyle = `rgba(18,38,78,${0.92 * space})`; ctx.fill();
     ctx.lineWidth = 3; ctx.strokeStyle = `rgba(150,215,255,${0.5 * space})`; ctx.stroke();
   }
+  if (space > 0.25) drawSpaceLife(space, camY); // a drifting astronaut and a passing spacecraft, up in the void
   if (night > 0.15) { // the moon rises through the night band, drifting slowly past
     const mx = W * 0.77, my = 140 + camY * 0.03, ma = Math.min(1, night * 1.25) * (1 - space * 0.45);
     ctx.save(); ctx.globalAlpha = ma;
