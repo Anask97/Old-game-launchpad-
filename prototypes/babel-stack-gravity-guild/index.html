@@ -142,10 +142,15 @@ const sfx = {
   gust() { tone(120, 1.4, 'sawtooth', 0.05, 0, 340); tone(180, 1.2, 'triangle', 0.05, 0.2, 420); },
   flood() { tone(180, 0.7, 'sawtooth', 0.14, 0, 60); tone(70, 0.9, 'sine', 0.3); },        // the flood swallows the top
   push() { tone(300, 0.3, 'sine', 0.1, 0, 520); },                                         // a snap shoves the flood back
-  cheer(n) { const c = Math.min(1, 0.5 + n * 0.08); noiseBurst(0.5, 0.06 * c, 2200, 0.7);  // the crowd on the new floor
-    [784, 988, 1175].forEach((f, i) => tone(f, 0.3, 'triangle', 0.05 * c, i * 0.05)); },
-  fall() { tone(520, 0.5, 'sawtooth', 0.08, 0, 120); tone(660, 0.45, 'square', 0.05, 0.03, 150); noiseBurst(0.4, 0.04, 800); }, // people tumbling: a little scream
+  cheer(n) { const c = Math.min(1, 0.55 + n * 0.09);                                        // the crowd on the new floor cheers
+    noiseBurst(0.55, 0.16 * c, 1700, 0.5); noiseBurst(0.5, 0.1 * c, 2600, 0.8);             // a layered "whoo" of voices
+    [660, 784, 988, 1175].forEach((f, i) => tone(f, 0.34, 'triangle', 0.08 * c, i * 0.04, f * 1.06)); }, // voices rising in pitch
+  roar() { noiseBurst(1.0, 0.22, 1500, 0.4); noiseBurst(0.9, 0.16, 2400, 0.7);              // a big crowd roar at a milestone floor or a new zone
+    [523, 659, 784, 988, 1319].forEach((f, i) => tone(f, 0.55, 'triangle', 0.08, i * 0.05, f * 1.08)); },
+  fall() { tone(520, 0.5, 'sawtooth', 0.08, 0, 120); tone(660, 0.45, 'square', 0.05, 0.03, 150); noiseBurst(0.45, 0.08, 900); }, // people tumbling: a little scream
   plane() { tone(84, 1.6, 'sawtooth', 0.06, 0, 70); tone(90, 1.6, 'sawtooth', 0.05, 0, 76); noiseBurst(1.4, 0.03, 500, 0.6); }, // a low drone
+  thunder() { tone(60, 1.1, 'sawtooth', 0.26, 0, 38); tone(44, 1.4, 'sine', 0.3); noiseBurst(0.7, 0.14, 300, 0.4); }, // a lightning crack and rumble
+  debris() { tone(150, 0.5, 'sawtooth', 0.12, 0, 60); noiseBurst(0.5, 0.08, 700, 0.5); },   // a chunk of masonry falling
 };
 
 // ---- Look: palette, helpers ---------------------------------------------------------------
@@ -267,6 +272,7 @@ function reset() {
     pop: 0, fallers: [],                            // residents housed, and little people tumbling after a miss or a topple
     tide: tune.tide_start, tideBack: 0, tideHitT: 0, // the flood: its height, what is left of a push back, the pause after it swallows
     hazT: 0, warn: null, birds: [], gust: null, kick: 0, // birds, planes and gusts; kick is a swing nudge still to be applied
+    debris: [], zone: 0, flash: 0, lightT: 0,            // falling chunks, the altitude zone, the lightning flash, the next strike timer
     lean: 0, leanShown: 0, swayX: 0, swayV: 0,
     swingPh: 0, block: null, spawnTimer: 0.3, buf: 0,
     relics: [], mods: null, freeLean: 0, net: 0,
@@ -284,7 +290,10 @@ function reset() {
 // ---- Tower, swing and view ---------------------------------------------------------------
 const X = wx => W / 2 + (wx - state.cam.x);          // world x to screen x
 const Y = wy => GROUND_Y - (wy - state.cam.y);       // world y (up) to screen y (down)
-function windAmp() { return Math.min(tune.wind_max, Math.max(0, state.height - tune.wind_start_floor) * tune.wind_per_floor); } // grows with height
+function windAmp() { // grows with height; the Storm zone whips it up
+  const base = Math.min(tune.wind_max, Math.max(0, state.height - tune.wind_start_floor) * tune.wind_per_floor);
+  return base * (zone() === 1 ? tune.storm_wind_mul : 1);
+}
 function windX() { return windAmp() * (0.7 * Math.sin(state.t * 0.9) + 0.3 * Math.sin(state.t * 2.3 + 1.1)); } // a slow sway with a lighter gust on top
 function shearAt(wy) { // how far the tower has bent sideways at this height: the lean, the sway and the wind
   const k = Math.min(2.4, Math.max(0, wy) / 600);
@@ -321,10 +330,11 @@ function sparks(wx, wy, n, cols, speed, g = 1) {
   }
 }
 function pop(wx, wy, s, col, size = 26) { state.pops.push({ wx, wy, s, col, size, t: 0, max: 1.0 }); }
-function spawnFallers(wx, wy, n, dir) { // little people flung off a block or a toppling floor
+function spawnFallers(wx, wy, n, dir, w = 60) { // little people thrown out of the windows when a floor falls, spread across its width
   for (let i = 0; i < n; i++) {
     if (state.fallers.length > 70) break;
-    state.fallers.push({ wx: wx + (fxr() - 0.5) * 40, wy: wy + fxr() * 30, vx: (dir || (fxr() < 0.5 ? -1 : 1)) * (60 + fxr() * 150), vy: 120 + fxr() * 170,
+    const sx = wx + (fxr() - 0.5) * w * 0.85; // out of a window somewhere along the floor
+    state.fallers.push({ wx: sx, wy: wy + (fxr() - 0.5) * 16, vx: (dir ? dir * (40 + fxr() * 90) : (sx - wx) * 1.2 + (fxr() - 0.5) * 80), vy: 90 + fxr() * 150,
       ang: fxr() * 6.28, vr: (fxr() - 0.5) * 12, col: ['#ffd27a', '#b9f0ff', '#ff9ec7', C.cream][Math.floor(fxr() * 4)], life: 0 });
   }
 }
@@ -332,6 +342,8 @@ function ambient(dt) { // everything that keeps moving whatever the phase: the v
   const s = state;
   s.leanShown += (s.lean - s.leanShown) * (1 - Math.exp(-dt * 9)); // tracks the real lean quickly, so the bend and the danger glow show the danger in time
   s.swayV += (-tune.sway_k * s.swayX - tune.sway_damp * s.swayV) * dt; s.swayX += s.swayV * dt;
+  if (s.phase === 'play' && s.height > tune.wind_start_floor) s.swayV += windX() * tune.wind_sway * 0.02 * dt; // the wind rocks the whole tower, harder the higher you climb
+  if (s.flash > 0) s.flash = Math.max(0, s.flash - dt * 2.2); // the lightning flash fades
   s.shake *= Math.exp(-dt * 9); if (s.shake < 0.05) s.shake = 0;
   s.scoreShown += (s.score - s.scoreShown) * (1 - Math.exp(-dt * 9)); // the score counts up to its value, like a tally
   if (s.score - s.scoreShown < 0.5) s.scoreShown = s.score;
@@ -369,8 +381,10 @@ function windNow() { // px/s the wind drifts a falling block: it swells in, blow
   return g.dir * tune.gust_push * lvl('hazard') * Math.min(1, g.t / 0.3, (g.dur - g.t) / 0.3 + 0.001);
 }
 function fallStep(b, dt) {
-  b.vy += tune.gravity * dt; b.wy -= b.vy * dt;
+  const g = zone() === 2 ? tune.gravity * tune.space_gravity_mul : tune.gravity; // Space: blocks fall slower and floatier
+  b.vy += g * dt; b.wy -= b.vy * dt;
   b.wx += windNow() * dt;
+  if (zone() === 2) b.wx += Math.sin(state.t * 0.7) * tune.space_drift * dt; // and drift sideways on the way down
   b.ang += (0 - b.ang) * Math.min(1, dt * 16);
   const top = topFloor(), topY = top.wy0 + top.h;
   if (b.wy - b.h / 2 <= topY) resolveLanding(b, top, topY);
@@ -410,7 +424,9 @@ function resolveLanding(b, top, topY) {
     sparks(f.wx, landY - 10, 10, [C.cream, '#b9f0ff', '#ff9ec7'], 220, -0.4); // cheer confetti, rising
     pop(b.wx, landY + 40, state.combo > 1 ? `PERFECT x${state.combo}` : 'PERFECT', C.amberHot, 30);
     pop(b.wx - 74, landY + 8, `+${people}`, '#b9f0ff', 20); // the new residents moving in
-    sfx.perfect(state.combo - 1); sfx.cheer(state.combo);
+    sfx.perfect(state.combo - 1);
+    if (state.height % 5 === 0) { sfx.roar(); pop(f.wx, landY - 30, 'The crowd roars!', C.cream, 24); sparks(f.wx, landY - 20, 18, [C.cream, '#b9f0ff', '#ff9ec7', C.amberHot], 300, -0.3); } // a milestone floor: a big cheer
+    else sfx.cheer(state.combo);
     pushFlood(f.wx, landY);
   } else {
     state.shake = Math.max(state.shake, tune.shake_perfect * 0.6);
@@ -432,7 +448,7 @@ function missBlock(b, offset) {
   else {
     state.lives--; state.shake = Math.max(state.shake, tune.shake_miss);
     pop(px, py + 80, 'Missed', C.coral, 28); sfx.miss(); sfx.fall(); sparks(px, py, 10, [C.coral, '#ff9a8a'], 200);
-    spawnFallers(b.wx, b.wy, tune.fallers_miss, dir); // people thrown clear of the dropped block
+    spawnFallers(b.wx, b.wy, tune.fallers_miss, dir, b.w); // people thrown clear of the dropped block
     if (state.lives <= 0) { state.phase = 'out'; state.endReason = 'lives'; state.endT = 0; clearHazards(); }
   }
   logEvent({ t: state.t, type: 'miss', lives: state.lives });
@@ -444,7 +460,7 @@ function startCollapse() {
     const f = state.floors[i];
     state.loose.push({ wx: f.wx + shearAt(f.wy0 + f.h / 2), wy: f.wy0 + f.h / 2, w: f.w, h: f.h, kind: f.kind, ang: 0,
       vx: dir * (50 + i * 12 + fxr() * 50), vy: 60 + fxr() * 140, vr: dir * (0.4 + fxr() * 1.6), delay: (n - 1 - i) * 0.04 });
-    if (f.people) spawnFallers(f.wx + shearAt(f.wy0), f.wy0 + f.h, Math.min(5, Math.round(f.people / 3)), dir); // the residents are flung clear too
+    if (f.people) spawnFallers(f.wx + shearAt(f.wy0 + f.h / 2), f.wy0 + f.h * 0.5, Math.min(6, Math.round(f.people / 2.5)), dir, f.w); // the residents are flung out of the windows too
   }
   state.floors.length = 1;
   const base = state.floors[0];
@@ -463,7 +479,14 @@ function openDraft() {
 }
 
 // ---- The flood, birds and gusts ---------------------------------------------------------------
-function tideSpeed() { return (tune.tide_speed + tune.tide_growth * state.height) * lvl('tide'); }
+function zone() { const h = state.height; return h >= tune.zone2_floor ? 2 : (h >= tune.zone1_floor ? 1 : 0); } // 0 City, 1 Storm, 2 Space
+function hazardBlocking() { return !!(state.warn || state.birds.length || (state.debris && state.debris.length)); } // something on screen forcing you to hold the drop
+function tideSpeed() {
+  const base = (tune.tide_speed + tune.tide_growth * state.height) * lvl('tide');
+  const relief = 1 - tune.tide_combo_relief * Math.min(1, state.combo / tune.tide_combo_full); // a live combo slows the rise; a sloppy drop resets it and the flood surges back
+  const grace = hazardBlocking() ? tune.tide_hazard_grace : 1;                                 // never lose to the flood because a bird made you wait
+  return base * relief * grace;
+}
 function pushFlood(wx, wy) { // a snap shoves the flood back: the more snaps in the chain, the harder
   const push = Math.min(tune.tide_push_max, tune.tide_push + tune.tide_push_combo * Math.max(0, state.combo - 1));
   if (push <= 0) return;
@@ -480,7 +503,7 @@ function swallowTop(topY) { // the flood reaches the tower top: it costs a life,
   }
   logEvent({ t: s.t, type: 'flood', lives: s.lives });
 }
-function clearHazards() { state.birds = []; state.gust = null; state.warn = null; state.kick = 0; } // nothing stays frozen on the end screen
+function clearHazards() { state.birds = []; state.gust = null; state.warn = null; state.kick = 0; state.debris = []; } // nothing stays frozen on the end screen
 function updateTide(dt) {
   const s = state;
   s.tide += tideSpeed() * dt;
@@ -491,29 +514,55 @@ function updateTide(dt) {
 }
 function hazardGap() { return (tune.hazard_gap_min + rng() * (tune.hazard_gap_max - tune.hazard_gap_min)) / lvl('hazard'); }
 function startHazard() { // a warning first, so a good player can see it and plan the drop
-  const dir = rng() < 0.5 ? -1 : 1;
-  let kind, y;
-  if (state.height >= tune.plane_start_floor && rng() < tune.plane_chance) { kind = 'plane'; y = 150 + rng() * 120; } // planes only up high
-  else { kind = rng() < 0.5 ? 'bird' : 'gust'; y = 250 + rng() * 110; }
-  state.warn = { kind, dir, y, t: tune.hazard_warn }; sfx.warn();
+  const dir = rng() < 0.5 ? -1 : 1, z = zone();
+  const towerTopY = Y(topFloor().wy0 + topFloor().h); // hazards fly at the drop zone / tower top, so they actually matter
+  let kind, y, cx = 0;
+  if (z === 2) {                                    // Space: chunks of debris fall past you, with the odd drifting gust
+    kind = rng() < 0.78 ? 'debris' : 'gust';
+    cx = X(topEffX()) + (rng() - 0.5) * 260; y = -40; // debris drops from above, near the tower
+  } else if (z === 1) {                             // Storm: gusts and the odd bird (lightning runs on its own timer)
+    kind = rng() < 0.62 ? 'gust' : 'bird';
+    y = towerTopY - (20 + rng() * 90);
+  } else {                                          // City: birds, planes and gusts
+    if (state.height >= tune.plane_start_floor && rng() < tune.plane_chance) { kind = 'plane'; y = towerTopY - (120 + rng() * 90); }
+    else { kind = rng() < 0.5 ? 'bird' : 'gust'; y = towerTopY - (20 + rng() * 90); }
+  }
+  state.warn = { kind, dir, y, cx, t: tune.hazard_warn }; sfx.warn();
   logEvent({ t: state.t, type: 'warn', kind, dir });
 }
 function launchHazard() {
   const w = state.warn; state.warn = null;
   if (w.kind === 'gust') { state.gust = { dir: w.dir, t: 0, dur: tune.gust_time }; sfx.gust(); return; }
-  if (w.kind === 'plane') { state.birds.push({ x: w.dir > 0 ? -160 : W + 160, y: w.y, dir: w.dir, hit: false, ph: 0, big: true }); sfx.plane(); return; }
+  if (w.kind === 'debris') { state.debris.push({ x: w.cx, y: -30, vy: tune.debris_speed, ang: 0, vr: (fxr() - 0.5) * 6, r: 11 + fxr() * 8, hit: false }); sfx.debris(); return; }
+  if (w.kind === 'plane') { state.birds.push({ x: w.dir > 0 ? -160 : W + 160, y: w.y, baseY: w.y, dir: w.dir, hit: false, twr: false, ph: 0, big: true }); sfx.plane(); return; }
   const n = lvl('hazard') >= 1.4 ? 2 : 1; // the Harder level sends a pair of birds
-  for (let i = 0; i < n; i++) state.birds.push({ x: w.dir > 0 ? -90 - i * 170 : W + 90 + i * 170, y: w.y + (i ? (i % 2 ? 46 : -46) : 0), dir: w.dir, hit: false, ph: i * 1.7 });
+  for (let i = 0; i < n; i++) { const by = w.y + (i ? (i % 2 ? 46 : -46) : 0); state.birds.push({ x: w.dir > 0 ? -90 - i * 170 : W + 90 + i * 170, y: by, baseY: by, dir: w.dir, hit: false, twr: false, ph: i * 1.7 }); }
+}
+function enterZone(z) { // a new altitude band: announce it with a roar and a flash
+  state.zone = z;
+  state.banner = { text: ['City', 'Storm zone', 'The void'][z] + '!', t: 2.0 };
+  if (z > 0) { sfx.roar(); state.flash = Math.max(state.flash, 0.5); }
+  if (z === 1) state.lightT = tune.storm_lightning_gap * 0.6;
+  logEvent({ t: state.t, type: 'zone', zone: z });
+}
+function knockTower(dir, kn, big) { // a hazard clips the standing tower: a shove of lean and sway
+  const s = state;
+  s.lean += dir * kn; s.swayV += dir * (big ? 3 : 2); s.shake = Math.max(s.shake, tune.shake_miss * (big ? 0.9 : 0.5));
+  if (Math.abs(s.lean) >= tune.lean_limit && s.phase === 'play') startCollapse();
 }
 function updateHazards(dt) {
   const s = state;
+  if (s.zone !== zone()) enterZone(zone());
   if (s.kick !== 0) { const d = s.kick * Math.min(1, dt * 8); s.swingPh += d; s.kick -= d; if (Math.abs(s.kick) < 0.001) s.kick = 0; } // a bird's nudge eases into the swing
+  if (zone() === 1) { s.lightT -= dt; if (s.lightT <= 0) { s.lightT = tune.storm_lightning_gap * (0.7 + rng() * 0.6); s.flash = 1; s.shake = Math.max(s.shake, tune.shake_miss * 0.7); s.swayV += (rng() < 0.5 ? -1 : 1) * 2.2; sfx.thunder(); } } // storm lightning
   if (s.warn) { s.warn.t -= dt; if (s.warn.t <= 0) launchHazard(); }
-  else if (!s.birds.length && !s.gust && s.height >= tune.hazard_start_floor) { s.hazT -= dt; if (s.hazT <= 0) startHazard(); }
+  else if (!s.birds.length && !s.gust && !s.debris.length && s.height >= tune.hazard_start_floor) { s.hazT -= dt; if (s.hazT <= 0) startHazard(); }
   const b = s.block, bx = b ? X(b.wx) : 0, by = b ? Y(b.wy) : 0;
+  const tsx = X(topEffX()), ttop = Y(topFloor().wy0 + topFloor().h);
   for (const bd of s.birds) {
     const spd = bd.big ? tune.plane_speed : tune.bird_speed, pad = bd.big ? 70 : 26;
     bd.x += bd.dir * spd * dt; bd.ph += dt * 14;
+    bd.y = bd.baseY + Math.sin(bd.x * 0.012 + bd.ph * 0.2) * tune.hazard_dive; // a wavy, diving path, not a steady line
     if (b && !bd.hit && Math.abs(bd.x - bx) < b.w * 0.5 + pad && Math.abs(bd.y - by) < b.h * 0.5 + (bd.big ? 30 : 22)) { // it flies into the block
       bd.hit = true; s.shake = Math.max(s.shake, tune.shake_miss * (bd.big ? 1 : 0.6));
       pop(b.wx, b.wy + 60, bd.big ? 'Wham!' : 'Bonk', C.coral, bd.big ? 32 : 28); sparks(b.wx, b.wy, bd.big ? 16 : 10, [C.cream, '#8a82b8', C.coral], 240);
@@ -522,13 +571,27 @@ function updateHazards(dt) {
       if (b.st === 'hang') s.kick += bd.dir * jolt; else b.wx += bd.dir * shove;
       logEvent({ t: s.t, type: bd.big ? 'plane-hit' : 'bird-hit', hang: b.st === 'hang' });
     }
+    if (!bd.twr && Math.abs(bd.x - tsx) < (bd.big ? 72 : 46) && bd.y > ttop - 16 && bd.y < H + 40) { // it clips the standing tower
+      bd.twr = true; pop(topEffX(), topFloor().wy0 + topFloor().h + 28, bd.big ? 'Tower hit!' : 'Knocked!', C.coral, bd.big ? 28 : 24);
+      if (bd.big) sfx.plane(); else sfx.bird();
+      knockTower(bd.dir, bd.big ? tune.plane_knock : tune.bird_knock, bd.big);
+    }
   }
   s.birds = s.birds.filter(bd => bd.x > -360 && bd.x < W + 360);
-  if (s.gust) {
-    const g = s.gust; g.t += dt; s.swayV += g.dir * tune.gust_sway * lvl('hazard') * dt;
-    if (g.t >= g.dur) s.gust = null;
+  for (const d of s.debris) { // chunks falling in the Space zone
+    d.y += d.vy * dt; d.ang += d.vr * dt;
+    if (!d.hit && b && Math.abs(d.x - bx) < b.w * 0.5 + d.r && Math.abs(d.y - by) < b.h * 0.5 + d.r) {
+      d.hit = true; s.shake = Math.max(s.shake, tune.shake_miss * 0.8); pop(b.wx, b.wy + 50, 'Smash!', C.coral, 28); sparks(b.wx, b.wy, 14, [C.cream, '#8a82b8', C.coral], 240); sfx.debris();
+      if (b.st === 'hang') s.kick += (d.x < bx ? 1 : -1) * tune.bird_jolt;
+    }
+    if (!d.twr && Math.abs(d.x - tsx) < 52 && d.y > ttop - 10 && d.y < ttop + 42) { // it smashes onto the tower top
+      d.twr = true; pop(topEffX(), topFloor().wy0 + topFloor().h + 24, 'Smash!', C.coral, 26); sfx.debris();
+      knockTower(d.x < tsx ? 1 : -1, tune.debris_knock, false);
+    }
   }
-  if (!s.warn && !s.birds.length && !s.gust && s.hazT <= 0) s.hazT = hazardGap(); // the quiet before the next one
+  s.debris = s.debris.filter(d => d.y < H + 60);
+  if (s.gust) { const g = s.gust; g.t += dt; s.swayV += g.dir * tune.gust_sway * lvl('hazard') * dt; if (g.t >= g.dur) s.gust = null; }
+  if (!s.warn && !s.birds.length && !s.gust && !s.debris.length && s.hazT <= 0) s.hazT = hazardGap(); // the quiet before the next one
 }
 function cardRect(i, n) { const cw = 250, gap = 26, tw = n * cw + (n - 1) * gap; return { x: (W - tw) / 2 + i * (cw + gap), y: 190, w: cw, h: 330 }; }
 function pickRelic(id) {
@@ -587,8 +650,9 @@ function simulate(dt) {
 }
 
 // ---- Drawing: the tower's floors, windows and relic icons ------------------------------------
-function drawWindows(x0, yt, w, h, kind, key, glow) {
+function drawWindows(x0, yt, w, h, kind, key, glow, occ) {
   const n = Math.max(2, Math.min(7, Math.floor((w - 20) / 36))), gap = (w - 20) / n;
+  const cheer = occ ? (occ.cheer || 0) : 0;
   for (let j = 0; j < n; j++) {
     const cx = x0 + 10 + gap * (j + 0.5), lit = hash(key * 13 + j * 7) < 72 || glow > 0.2;
     const ww = kind === 'crown' ? 8 : 16, wh = kind === 'crown' ? 24 : 20, wy = yt + h * 0.5 - wh / 2 + (kind === 'bay' ? -4 : 0);
@@ -598,6 +662,24 @@ function drawWindows(x0, yt, w, h, kind, key, glow) {
     if (kind === 'arch') { ctx.fillRect(cx - ww / 2, wy + 8, ww, wh - 8); ctx.beginPath(); ctx.arc(cx, wy + 8, ww / 2, Math.PI, 0); ctx.fill(); }
     else if (kind === 'dome' || kind === 'bay') { ctx.beginPath(); ctx.arc(cx, wy + wh / 2, 9, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#17143a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx - 9, wy + wh / 2); ctx.lineTo(cx + 9, wy + wh / 2); ctx.moveTo(cx, wy + wh / 2 - 9); ctx.lineTo(cx, wy + wh / 2 + 9); ctx.stroke(); }
     else ctx.fillRect(cx - ww / 2, wy, ww, wh);
+    // a resident at the lit window: a dark silhouette on the warm pane; they cheer when the floor has just landed
+    if (occ && lit && kind !== 'crown' && hash(key * 31 + j * 17) < 82) {
+      const col = '#241a42', bob = cheer > 0.1 ? Math.sin(state.t * 13 + j * 1.9) * 1.7 * cheer : 0;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
+      if (kind === 'dome' || kind === 'bay') {                                     // a head peeking in the round porthole
+        const pcy = wy + wh / 2;
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx, pcy + 2 - bob, 3, 0, 6.28); ctx.fill();
+        if (cheer > 0.15) { ctx.beginPath(); ctx.moveTo(cx - 3, pcy + 1); ctx.lineTo(cx - 5.5, pcy - 5); ctx.moveTo(cx + 3, pcy + 1); ctx.lineTo(cx + 5.5, pcy - 5); ctx.stroke(); } // arms up
+      } else {                                                                      // a full figure in a rectangular or arched window
+        const baseY = wy + wh - 1 + bob;
+        rrect(cx - 2.6, baseY - 9, 5.2, 9, 2.3, col);                              // body
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx, baseY - 11, 2.3, 0, 6.28); ctx.fill(); // head
+        ctx.beginPath();
+        if (cheer > 0.15) { const a = 11 + cheer * 3; ctx.moveTo(cx - 2, baseY - 7); ctx.lineTo(cx - 4.5, wy + wh - a); ctx.moveTo(cx + 2, baseY - 7); ctx.lineTo(cx + 4.5, wy + wh - a); } // arms up, waving
+        else { ctx.moveTo(cx - 2, baseY - 7); ctx.lineTo(cx - 3.4, baseY - 2); ctx.moveTo(cx + 2, baseY - 7); ctx.lineTo(cx + 3.4, baseY - 2); }                                      // arms down
+        ctx.stroke();
+      }
+    }
   }
 }
 function drawBase(cx, yb, w, h) {
@@ -610,7 +692,7 @@ function drawBase(cx, yb, w, h) {
   rect(cx - 24, yb - h * 0.66, 48, h * 0.66, '#16132f'); ctx.fillStyle = '#16132f'; ctx.beginPath(); ctx.arc(cx, yb - h * 0.66, 24, Math.PI, 0); ctx.fill();
   for (const lx of [x0 + 22, x1 - 22]) { rect(lx - 3, yb - h * 0.5, 6, 20, '#2b2450'); poly([[lx, yb - h * 0.5 - 12], [lx + 7, yb - h * 0.5], [lx, yb - h * 0.5 + 6], [lx - 7, yb - h * 0.5]], C.amberHot); }
 }
-function drawFloorShape(cx, yb, w, h, kind, glow = 0, key = 0, danger = 0) {
+function drawFloorShape(cx, yb, w, h, kind, glow = 0, key = 0, danger = 0, occ = null) {
   if (kind === 'base') return drawBase(cx, yb, w, h);
   const col = KIND_COL[kind] || KIND_COL.hall, x0 = cx - w / 2, x1 = cx + w / 2, yt = yb - h;
   poly([[x1, yt], [x1 + DX, yt + DY], [x1 + DX, yb + DY], [x1, yb]], shade(col, -0.4));       // right side
@@ -619,7 +701,7 @@ function drawFloorShape(cx, yb, w, h, kind, glow = 0, key = 0, danger = 0) {
   if (kind === 'arch') { poly([[x0 - 13, yb], [x0, yb], [x0, yb - 24]], shade(col, -0.4)); poly([[x1, yb], [x1 + 13, yb], [x1, yb - 24]], shade(col, -0.4)); } // buttresses
   if (kind === 'dome') rrect(x0, yt, w, h, 11, col); else rect(x0, yt, w, h, col);               // front
   rect(x0, yb - 5, w, 5, shade(col, -0.18));
-  drawWindows(x0, yt, w, h, kind, key, glow);
+  drawWindows(x0, yt, w, h, kind, key, glow, occ);
   if (kind === 'hall') rect(x0 - 5, yt - 1, w + 10, 7, shade(col, 0.22));                       // cornice lip
   if (kind === 'bay') { const by = yb - h * 0.34; rect(x0 - 7, by, w + 14, 5, shade(col, 0.28)); for (let rx = x0 - 5; rx <= x1 + 3; rx += 12) rect(rx, by - 9, 2, 9, shade(col, 0.1)); } // balcony
   if (kind === 'dome') { ctx.fillStyle = shade(col, 0.3); ctx.beginPath(); ctx.moveTo(cx - 20, yt); ctx.arc(cx, yt, 20, Math.PI, 0); ctx.closePath(); ctx.fill(); rect(cx - 1.5, yt - 30, 3, 11, shade(col, 0.5)); } // cupola
@@ -733,8 +815,7 @@ function drawTower() {
     const f = state.floors[i], cx = X(f.wx + shearAt(f.wy0 + f.h / 2)), yb = Y(f.wy0);
     if (yb - f.h > H + 40 || yb < -60) continue;
     let rip = 0; if (state.rippleT >= 0) rip = Math.max(0, 1 - Math.abs(state.rippleT * tune.ripple_speed - (n - 1 - i)) / 2.2) * state.rippleAmp;
-    drawFloorShape(cx, yb, f.w, f.h * (1 - 0.16 * f.sq), f.kind, Math.max(f.glow, rip), f.key, i > 0 ? dang : 0);
-    if (i > 0 && f.people && yb < H + 20 && yb - f.h > -20) drawResidents(cx, yb, f);
+    drawFloorShape(cx, yb, f.w, f.h * (1 - 0.16 * f.sq), f.kind, Math.max(f.glow, rip), f.key, i > 0 ? dang : 0, i > 0 ? f : null);
   }
 }
 function drawLoose() {
@@ -826,7 +907,18 @@ function drawPlane(x, y, dir, t) { // a flat silhouette airliner with a blinking
   rect(32, -33, 4, 4, Math.sin(t * 8) > 0 ? C.coral : '#5b4f95');                                // blinking tail light
   ctx.restore();
 }
-function drawHazards() { for (const bd of state.birds) bd.big ? drawPlane(bd.x, bd.y, bd.dir, state.t) : drawBird(bd.x, bd.y, bd.dir, bd.ph, 1.3); drawWind(); }
+function drawDebris(d) { // a tumbling chunk of masonry, with a little fire trail
+  ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(d.ang);
+  ctx.globalAlpha = 0.5; poly([[0, -d.r * 2.2], [d.r * 0.3, -d.r], [-d.r * 0.3, -d.r]], C.coral); ctx.globalAlpha = 1; // trail
+  const r = d.r; poly([[-r, -r * 0.5], [-r * 0.3, -r], [r * 0.7, -r * 0.6], [r, r * 0.3], [r * 0.2, r], [-r * 0.7, r * 0.6]], '#6b6480');
+  poly([[-r * 0.3, -r], [r * 0.7, -r * 0.6], [r * 0.2, 0], [-r * 0.4, -r * 0.2]], '#8a82a0'); // lit facet
+  ctx.restore();
+}
+function drawHazards() {
+  for (const bd of state.birds) bd.big ? drawPlane(bd.x, bd.y, bd.dir, state.t) : drawBird(bd.x, bd.y, bd.dir, bd.ph, 1.3);
+  for (const d of state.debris) drawDebris(d);
+  drawWind();
+}
 function drawFallers() { // the little people tumbling after a miss or a topple: a head and flailing limbs
   for (const p of state.fallers) {
     ctx.save(); ctx.translate(X(p.wx), Y(p.wy)); ctx.rotate(p.ang);
@@ -838,18 +930,6 @@ function drawFallers() { // the little people tumbling after a miss or a topple:
     ctx.restore();
   }
 }
-function drawResidents(cx, yb, f) { // small people standing on a floor's roof; they raise their arms when it has just snapped
-  const n = Math.min(6, Math.round(f.people / 2.2)); if (n <= 0) return;
-  const top = yb - f.h, cheer = f.cheer || 0, spread = Math.min(f.w - 24, n * 16);
-  ctx.strokeStyle = '#ffe8b8'; ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.fillStyle = '#ffe8b8';
-  for (let i = 0; i < n; i++) {
-    const x = cx - spread / 2 + (n > 1 ? spread * i / (n - 1) : 0), wave = cheer * Math.sin(state.t * 12 + i * 1.7);
-    const armUp = 7 * cheer, armY = top - 6 - Math.abs(wave) * 3;
-    ctx.beginPath(); ctx.moveTo(x, top - 3); ctx.lineTo(x, top - 9);                                 // body
-    ctx.moveTo(x, top - 7); ctx.lineTo(x - 4, armY - armUp); ctx.moveTo(x, top - 7); ctx.lineTo(x + 4, armY - armUp); ctx.stroke(); // arms (up when cheering)
-    ctx.beginPath(); ctx.arc(x, top - 11, 1.8, 0, Math.PI * 2); ctx.fill();                          // head
-  }
-}
 function chevron(x, y, dir, s, col) { poly([[x, y - s], [x + dir * s, y], [x, y + s], [x + dir * s * 0.45, y]], col); }
 function drawWarn() { // the warning shows where it will come from: a pulse at the screen edge
   const w = state.warn; if (!w) return;
@@ -857,6 +937,7 @@ function drawWarn() { // the warning shows where it will come from: a pulse at t
   ctx.globalAlpha = pulse;
   if (w.kind === 'bird') { drawBird(ex + w.dir * 4, w.y, w.dir, state.t * 10, 1.1); for (let i = 0; i < 3; i++) chevron(ex + w.dir * (46 + i * 22), w.y, w.dir, 11, C.coral); }
   else if (w.kind === 'plane') { ctx.save(); ctx.translate(0, 0); ctx.scale(0.7, 0.7); drawPlane((ex + w.dir * 10) / 0.7, w.y / 0.7, w.dir, state.t); ctx.restore(); for (let i = 0; i < 3; i++) chevron(ex + w.dir * (54 + i * 24), w.y, w.dir, 13, C.coral); }
+  else if (w.kind === 'debris') { const dx = clamp(w.cx, 40, W - 40); for (let i = 0; i < 4; i++) poly([[dx - 12, 20 + i * 24], [dx + 12, 20 + i * 24], [dx, 36 + i * 24]], C.coral); } // chunk incoming from above
   else for (let r = 0; r < 4; r++) for (let i = 0; i < 3; i++) chevron(ex + w.dir * (18 + i * 26), 280 + r * 86, w.dir, 13, C.cream);
   ctx.globalAlpha = 1;
 }
@@ -865,10 +946,17 @@ function drawWorld() {
   ctx.save(); ctx.translate(Math.sin(state.t * 93) * sh, Math.cos(state.t * 77) * sh);
   drawBackdrop(); drawTower(); drawLoose(); drawFallers(); drawFlood(); drawCrane(); drawFx(); drawHazards();
   ctx.restore();
+  if (state.flash > 0.01) { // the storm's lightning lights the whole sky
+    const f = state.flash;
+    ctx.fillStyle = `rgba(214,228,255,${0.5 * f})`; ctx.fillRect(0, 0, W, H);
+    if (f > 0.6) { ctx.strokeStyle = `rgba(255,255,255,${f})`; ctx.lineWidth = 3; ctx.beginPath(); // a jagged bolt
+      let bx = W * (0.3 + 0.4 * ((state.lightT * 31) % 1)), by = 0; ctx.moveTo(bx, by);
+      for (let i = 0; i < 6; i++) { bx += (((i * 53 + state.height) % 7) - 3) * 22; by += H / 6.5; ctx.lineTo(bx, by); } ctx.stroke(); }
+  }
 }
 function hintNow() {
   if (state.phase !== 'play') return null;
-  if (state.warn) return { t: { bird: 'Bird coming', plane: 'Plane coming', gust: 'Gust coming' }[state.warn.kind], c: C.coral };
+  if (state.warn) return { t: { bird: 'Bird coming', plane: 'Plane coming', gust: 'Gust coming', debris: 'Debris falling' }[state.warn.kind], c: C.coral };
   const top = topFloor(), gap = top.wy0 + top.h - state.tide;
   if (gap < tune.tide_warn * 0.6) return { t: 'Flood rising: climb', c: C.coral };
   if (Math.abs(state.lean) > tune.lean_limit * 0.72) return { t: 'Leaning: aim back', c: C.coral };

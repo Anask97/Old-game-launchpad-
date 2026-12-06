@@ -134,7 +134,7 @@ window.CONFIG = {
 
   // ---- Sky: the backdrop climbs from dusk to night to space ---------------------------------
   sky_night_floor: { value: 10, min: 1, max: 60, step: 1 },       // floor where the dusk has fully turned to night
-  sky_space_floor: { value: 30, min: 5, max: 120, step: 1 },      // floor where the sky has become space
+  sky_space_floor: { value: 24, min: 5, max: 120, step: 1 },      // floor where the sky has become space (matches the Space zone)
 
   // ---- Juice and camera ------------------------------------------------------------------
   shake_perfect: { value: 3, min: 0, max: 20, step: 1 },          // px of screen shake
@@ -142,4 +142,28 @@ window.CONFIG = {
   shake_collapse: { value: 16, min: 0, max: 40, step: 1 },
   ripple_speed: { value: 18, min: 4, max: 50, step: 1 },          // floors per second the glow runs down
   cam_follow: { value: 4, min: 1, max: 12, step: 0.5 },           // 1/s, how fast the view chases the tower top
+
+  // ---- Flood fairness: reward good play, and never kill you because a hazard blocked the drop ----
+  tide_combo_relief: { value: 0.55, min: 0, max: 0.9, step: 0.05 }, // most a full combo slows the rise (fraction)
+  tide_combo_full: { value: 6, min: 1, max: 20, step: 1 },        // combo where the relief is at its fullest
+  tide_hazard_grace: { value: 0.28, min: 0, max: 1, step: 0.02 }, // tide speed multiplier while a bird/plane/debris is on screen forcing you to hold
+
+  // ---- Hazards knock the tower (not just the hanging block) -------------------------------
+  bird_knock: { value: 0.16, min: 0, max: 1, step: 0.02 },        // lean a bird adds when it clips the standing tower
+  plane_knock: { value: 0.3, min: 0, max: 1, step: 0.02 },        // lean a plane adds when it clips the tower
+  hazard_dive: { value: 46, min: 0, max: 160, step: 2 },          // px a bird/plane rises and dips along its path, so it is not a steady line
+
+  // ---- Wind rocks the tower left and right, harder the higher you climb -------------------
+  wind_sway: { value: 2.6, min: 0, max: 10, step: 0.1 },          // how hard the wind pushes the tower's sway at full wind
+
+  // ---- Altitude zones: City -> Storm -> Space, each its own look and surprise -------------
+  zone1_floor: { value: 10, min: 2, max: 80, step: 1 },           // enter the Storm zone (matches the night sky)
+  zone2_floor: { value: 24, min: 4, max: 120, step: 1 },          // enter the Space zone
+  storm_wind_mul: { value: 1.8, min: 1, max: 4, step: 0.1 },      // the Storm zone multiplies the wind
+  storm_lightning_gap: { value: 5.5, min: 1, max: 20, step: 0.5 },// s between lightning strikes in the Storm
+  lightning_knock: { value: 0.22, min: 0, max: 1, step: 0.02 },   // lean a nearby strike adds
+  space_gravity_mul: { value: 0.72, min: 0.4, max: 1, step: 0.02 },// blocks fall slower and floatier in Space
+  space_drift: { value: 30, min: 0, max: 120, step: 2 },          // px/s the hanging block drifts sideways in Space
+  debris_speed: { value: 320, min: 80, max: 700, step: 10 },      // px/s a falling chunk drops in the Space zone
+  debris_knock: { value: 0.2, min: 0, max: 1, step: 0.02 },       // lean a falling chunk adds if it clips the tower top
 };
