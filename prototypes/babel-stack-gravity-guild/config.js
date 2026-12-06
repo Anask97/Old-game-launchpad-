@@ -33,15 +33,18 @@ window.CONFIG = {
   min_overlap_frac: { value: 0.30, min: 0.05, max: 0.7, step: 0.01 }, // of the narrower floor: less and it slides off
 
   // ---- Lean and sway ---------------------------------------------------------------------
-  lean_per_px: { value: 0.008, min: 0.002, max: 0.05, step: 0.001 }, // lean added per px past the snap window
+  lean_per_px: { value: 0.006, min: 0.002, max: 0.05, step: 0.001 }, // lean added per px past the snap window
   lean_ease_floors: { value: 8, min: 1, max: 20, step: 1 },       // floors over which lean builds from 40% up to full: no wall on the first drops
   lean_limit: { value: 1.0, min: 0.4, max: 2, step: 0.05 },       // the tower topples at this lean
   perfect_lean_relief: { value: 0.6, min: 0, max: 1, step: 0.05 },// a snap multiplies the lean by this
-  lean_visual: { value: 90, min: 0, max: 200, step: 5 },          // px of bend at 600 px height at full lean
+  lean_visual: { value: 130, min: 0, max: 260, step: 5 },         // px of bend at 600 px height at full lean: higher reads the lean without the gauge
+  lean_warn: { value: 0.5, min: 0, max: 1, step: 0.05 },          // fraction of the limit where the coral danger glow starts
   sway_k: { value: 40, min: 5, max: 120, step: 1 },               // spring stiffness of the sway
   sway_damp: { value: 3.2, min: 0.5, max: 10, step: 0.1 },        // spring damping of the sway
   sway_impulse: { value: 3.0, min: 0, max: 10, step: 0.1 },       // px/s of sway kick per px of landing offset
-  wind_max: { value: 10, min: 0, max: 30, step: 1 },              // px, widest wind sway on tall towers
+  wind_max: { value: 26, min: 0, max: 60, step: 1 },              // px, widest wind sway; it grows with height
+  wind_start_floor: { value: 5, min: 0, max: 30, step: 1 },       // floors before the wind is felt
+  wind_per_floor: { value: 1.0, min: 0, max: 4, step: 0.1 },      // px of wind added per floor above that
 
   // ---- Rules -----------------------------------------------------------------------------
   hitstop_s: { value: 0.04, min: 0, max: 0.12, step: 0.01 },      // s, freeze on a perfect snap
@@ -54,14 +57,21 @@ window.CONFIG = {
   perfect_bonus: { value: 50, min: 0, max: 300, step: 10 },       // flat points on a snap
 
   // ---- Relics ----------------------------------------------------------------------------
-  draft_combo: { value: 3, min: 1, max: 10, step: 1 },            // snaps in a row that earn the first relic pick
+  draft_combo: { value: 7, min: 1, max: 14, step: 1 },            // snaps in a row that earn the first relic pick
   draft_combo_step: { value: 1, min: 0, max: 3, step: 1 },        // extra snaps in a row each later pick asks for
-  draft_combo_max: { value: 7, min: 2, max: 14, step: 1 },        // snaps in a row: the most any pick asks for
+  draft_combo_max: { value: 10, min: 2, max: 16, step: 1 },       // snaps in a row: the most any pick asks for
+
+  // ---- Residents: the people you house, the game's running count ---------------------------
+  people_perfect: { value: 12, min: 0, max: 40, step: 1 },        // residents a snapped floor houses
+  people_good: { value: 7, min: 0, max: 40, step: 1 },            // a good landing
+  people_sloppy: { value: 3, min: 0, max: 40, step: 1 },          // a sloppy one
+  fallers_miss: { value: 5, min: 0, max: 20, step: 1 },           // little people thrown clear when a block misses
+  meters_per_floor: { value: 4, min: 1, max: 20, step: 1 },       // metres of altitude per floor, for the altimeter
 
   // ---- The flood: it rises from the ground and chases the tower top ------------------------
   tide_start: { value: -240, min: -500, max: 100, step: 10 },     // px, where the flood starts (0 is the plaza): lower gives a calmer first minute
   tide_speed: { value: 10, min: 0, max: 40, step: 1 },            // px/s, how fast it rises at the start (each level scales it)
-  tide_growth: { value: 0.5, min: 0, max: 2, step: 0.05 },        // px/s added for every floor built
+  tide_growth: { value: 1.4, min: 0, max: 4, step: 0.05 },        // px/s added for every floor built: slow low down, fast up high
   tide_push: { value: 34, min: 0, max: 120, step: 2 },            // px, how far a snap pushes it back
   tide_push_combo: { value: 8, min: 0, max: 40, step: 1 },        // px more for each snap already in the chain
   tide_push_max: { value: 90, min: 20, max: 300, step: 5 },       // px, the most one snap pushes it back
@@ -83,9 +93,17 @@ window.CONFIG = {
   gust_push: { value: 80, min: 0, max: 260, step: 5 },            // px/s a gust drifts a falling block (the Hard level; others scale it)
   gust_sway: { value: 320, min: 0, max: 1200, step: 20 },         // px/s^2 a gust pushes the tower's sway
 
+  // ---- Airplanes: a high-altitude hazard that drones across the sky ---------------------------
+  plane_start_floor: { value: 12, min: 0, max: 40, step: 1 },     // floor before the first airplane
+  plane_chance: { value: 0.45, min: 0, max: 1, step: 0.05 },      // chance a hazard above that floor is a plane
+  plane_speed: { value: 180, min: 60, max: 500, step: 10 },       // px/s across the sky: slower than a bird
+  plane_shove: { value: 90, min: 0, max: 200, step: 5 },          // px it knocks a falling block
+  plane_jolt: { value: 1.7, min: 0, max: 3.5, step: 0.1 },        // rad it throws the swing off
+
   // ---- Levels: Easy, Hard, Harder. Each level scales the same rules ---------------------------
   // swing: swing width · speed: swing speed · snap: size of the snap window · lean: how fast the tower leans
-  // tide: flood speed · hazard: how often birds and gusts come · lives: starting lives · guide: 0 none, 1 faint line, 2 line that turns amber on a snap
+  // tide: flood speed · hazard: how often birds and gusts come · lives: starting lives
+  // guide: 0 none, 1 faint aim line, 2 line that turns amber on a snap · leanview: 1 shows the lean needle, 0 relies on the tower's bend and the danger glow
   easy_swing: { value: 0.8, min: 0.4, max: 1.6, step: 0.05 },
   easy_speed: { value: 0.85, min: 0.4, max: 2, step: 0.05 },
   easy_snap: { value: 1.3, min: 0.4, max: 2, step: 0.05 },
@@ -94,6 +112,7 @@ window.CONFIG = {
   easy_hazard: { value: 0.6, min: 0.2, max: 3, step: 0.05 },
   easy_lives: { value: 4, min: 1, max: 6, step: 1 },
   easy_guide: { value: 2, min: 0, max: 2, step: 1 },
+  easy_leanview: { value: 1, min: 0, max: 1, step: 1 },
   hard_swing: { value: 1.0, min: 0.4, max: 1.6, step: 0.05 },
   hard_speed: { value: 1.0, min: 0.4, max: 2, step: 0.05 },
   hard_snap: { value: 1.0, min: 0.4, max: 2, step: 0.05 },
@@ -102,6 +121,7 @@ window.CONFIG = {
   hard_hazard: { value: 1.0, min: 0.2, max: 3, step: 0.05 },
   hard_lives: { value: 3, min: 1, max: 6, step: 1 },
   hard_guide: { value: 1, min: 0, max: 2, step: 1 },
+  hard_leanview: { value: 0, min: 0, max: 1, step: 1 },
   harder_swing: { value: 1.15, min: 0.4, max: 1.6, step: 0.05 },
   harder_speed: { value: 1.2, min: 0.4, max: 2, step: 0.05 },
   harder_snap: { value: 0.75, min: 0.4, max: 2, step: 0.05 },
@@ -110,6 +130,11 @@ window.CONFIG = {
   harder_hazard: { value: 1.5, min: 0.2, max: 3, step: 0.05 },
   harder_lives: { value: 3, min: 1, max: 6, step: 1 },
   harder_guide: { value: 0, min: 0, max: 2, step: 1 },
+  harder_leanview: { value: 0, min: 0, max: 1, step: 1 },
+
+  // ---- Sky: the backdrop climbs from dusk to night to space ---------------------------------
+  sky_night_floor: { value: 10, min: 1, max: 60, step: 1 },       // floor where the dusk has fully turned to night
+  sky_space_floor: { value: 30, min: 5, max: 120, step: 1 },      // floor where the sky has become space
 
   // ---- Juice and camera ------------------------------------------------------------------
   shake_perfect: { value: 3, min: 0, max: 20, step: 1 },          // px of screen shake
