@@ -98,7 +98,9 @@ function startAudio() {
     out.connect(ac.destination);
     const nb = ac.createBuffer(1, ac.sampleRate * 0.6, ac.sampleRate), nd = nb.getChannelData(0); // a short noise buffer for the crowd
     for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-    audio = { ac, out, nb };
+    const music = ac.createGain(); music.gain.value = tune.music_volume; // background music, under the master gain so mute catches it too
+    music.connect(out);
+    audio = { ac, out, nb, music };
   }
   if (audio.ac.state === 'suspended') audio.ac.resume();
   // Phones keep Web Audio muted until a sound actually plays inside the tap itself; resume() alone
@@ -112,9 +114,10 @@ function startAudio() {
       audio.unlocked = true;
     } catch (e) { /* older browsers: resume() above is the best we can do */ }
   }
+  startMusic();
 }
 function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
-addEventListener('tune', () => setMuted(muted)); // the tweak panel (an add-on), when added, moved a value: the volume follows
+addEventListener('tune', () => { setMuted(muted); if (audio) audio.music.gain.value = tune.music_volume; }); // the tweak panel (an add-on), when added, moved a value: volume and music follow
 function tone(freq, dur, type = 'square', vol = 0.3, delay = 0, freqEnd = 0) {
   if (!audio || muted) return;
   const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
@@ -163,6 +166,44 @@ const sfx = {
   thunder() { tone(60, 1.1, 'sawtooth', 0.26, 0, 38); tone(44, 1.4, 'sine', 0.3); noiseBurst(0.7, 0.14, 300, 0.4); }, // a lightning crack and rumble
   debris() { tone(150, 0.5, 'sawtooth', 0.12, 0, 60); noiseBurst(0.5, 0.08, 700, 0.5); },   // a chunk of masonry falling
 };
+
+// ---- Background music: a calm generative loop that builds with the climb ------------------
+// A soft chord pad with a bass pulse and a pentatonic arpeggio; the higher the world, the
+// busier and brighter the arpeggio. Scheduled ahead on the audio clock so it never stutters.
+const MUSIC = {
+  playing: false, next: 0, step: 0,
+  roots: [0, 5, -4, -2, 0, 5, 7, 2],     // a gentle chord-root walk, in semitones from the key
+  penta: [0, 2, 4, 7, 9, 12, 14, 16],    // major pentatonic over two octaves — no sour notes over any root
+};
+function musicNote(freq, dur, type, vol, t) { // one soft voice straight into the music bus
+  if (!audio) return;
+  const o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(audio.music); o.start(t); o.stop(t + dur + 0.03);
+}
+function startMusic() { if (!audio || MUSIC.playing) return; MUSIC.playing = true; MUSIC.next = audio.ac.currentTime + 0.1; MUSIC.step = 0; }
+function musicScheduler() { // lookahead: queue any beats due in the next 200 ms
+  if (!audio || !MUSIC.playing) return;
+  const beat = 0.30, root0 = 130.81; // ~100 bpm in eighths, key around C3
+  const w = (scene === 'play' && typeof stage === 'function') ? stage() : 0; // layers grow with the world you're in
+  while (MUSIC.next < audio.ac.currentTime + 0.2) {
+    const t = MUSIC.next, s = MUSIC.step, bar = Math.floor(s / 4) % MUSIC.roots.length, inBar = s % 4;
+    const rf = root0 * Math.pow(2, MUSIC.roots[bar] / 12);
+    if (inBar === 0) { // a soft pad chord at the top of each bar: root, fifth, octave
+      musicNote(rf, beat * 3.6, 'sine', 0.22, t);
+      musicNote(rf * 1.5, beat * 3.6, 'sine', 0.14, t);
+      musicNote(rf * 2, beat * 3.6, 'triangle', 0.08, t);
+    }
+    musicNote(rf * 0.5, beat * 0.9, 'triangle', 0.19, t); // a gentle bass pulse on every beat
+    if (w >= 1 || inBar % 2 === 0) { // the arpeggio fills in more the higher you climb
+      const mf = rf * 2 * Math.pow(2, MUSIC.penta[(s * 2 + bar) % MUSIC.penta.length] / 12);
+      musicNote(mf, beat * (w >= 3 ? 0.8 : 1.1), w >= 2 ? 'square' : 'triangle', 0.08 + 0.014 * w, t);
+      if (w >= 3) musicNote(mf * 2, beat * 0.5, 'sine', 0.045, t + beat * 0.5); // a high sparkle in Space and the Alien world
+    }
+    MUSIC.next += beat; MUSIC.step++;
+  }
+}
 
 // ---- Look: palette, helpers ---------------------------------------------------------------
 const GROUND_Y = 640;     // screen y of the ground when the view is at rest
@@ -237,6 +278,17 @@ const LAYER = [
   { f: 0.12, col: '#352a73', win: 'rgba(255,200,130,0.40)' },
   { f: 0.20, col: '#241d55', win: 'rgba(255,200,130,0.55)' },
 ];
+// The five worlds' skies (top, mid, low, horizon), held pure through each band and
+// blended across the milestone into the next — a bright midday climb that darkens into a
+// night storm, out to the black of space, and on to a strange alien sky.
+const WORLD_SKY = [
+  { top: '#3f93e0', mid: '#79bdef', low: '#bfe6f6', hor: '#eef8fc' }, // 0 Day / City  (bright, middle of the day)
+  { top: '#f0a850', mid: '#ef8a52', low: '#e6655a', hor: '#ffd79a' }, // 1 Desert       (warm Arizona sunset, mesas)
+  { top: '#070726', mid: '#0c1142', low: '#161d55', hor: '#2c2452' }, // 2 Storm        (dark night, moon, lightning)
+  { top: '#01010a', mid: '#02030f', low: '#030616', hor: '#05091f' }, // 3 Space        (void, stars, the world below)
+  { top: '#1b0733', mid: '#3a0f63', low: '#6a1a78', hor: '#9c2e74' }, // 4 Alien        (nebula sky, strange planet, a UFO)
+];
+const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
 
 // ---- The relics: each one bends a rule. apply() edits the run's modifiers m; pick() is one-off. ----
 const RELICS = {
@@ -267,6 +319,9 @@ function loadBest(i = level) {
   return bestMem[LV[i]];
 }
 function saveBest(v) { bestMem[LV[level]] = v; try { localStorage.setItem('babelstack.best.' + LV[level], String(v)); } catch (e) { /* no storage: the best lives for this visit only */ } }
+let coinBank = null; // coins banked across runs (the upgrade shop, next round, will spend these)
+function loadCoins() { if (coinBank === null) { try { coinBank = Number(localStorage.getItem('babelstack.coins')) || 0; } catch (e) { coinBank = 0; } } return coinBank; }
+function addCoins(n) { coinBank = loadCoins() + n; try { localStorage.setItem('babelstack.coins', String(coinBank)); } catch (e) { /* no storage: coins last for this visit only */ } return coinBank; }
 
 let scene, state, runs = 0;
 function reset() {
@@ -283,7 +338,8 @@ function reset() {
     pop: 0, fallers: [],                            // residents housed, and little people tumbling after a miss or a topple
     tide: tune.tide_start, tideBack: 0, tideHitT: 0, // the flood: its height, what is left of a push back, the pause after it swallows
     hazT: 0, warn: null, birds: [], gust: null, kick: 0, // birds, planes and gusts; kick is a swing nudge still to be applied
-    debris: [], zone: 0, flash: 0, lightT: 0,            // falling chunks, the altitude zone, the lightning flash, the next strike timer
+    debris: [], zone: 0, flash: 0, lightT: 0, hurt: 0,   // falling chunks, the current world, the lightning flash, the next strike timer, the red hurt flash
+    coins: 0, worldsReached: 0, beatBest: false, lifeLostT: 0, musicBeat: -1, // coins this run, worlds reached, record beaten, lantern-loss pulse, music scheduler
     lean: 0, leanShown: 0, swayX: 0, swayV: 0,
     swingPh: 0, block: null, spawnTimer: 0.3, buf: 0,
     relics: [], mods: null, freeLean: 0, net: 0,
@@ -303,7 +359,7 @@ const X = wx => W / 2 + (wx - state.cam.x);          // world x to screen x
 const Y = wy => GROUND_Y - (wy - state.cam.y);       // world y (up) to screen y (down)
 function windAmp() { // grows with height; the Storm zone whips it up
   const base = Math.min(tune.wind_max, Math.max(0, state.height - tune.wind_start_floor) * tune.wind_per_floor);
-  return base * (zone() === 1 ? tune.storm_wind_mul : 1);
+  return base * (stage() === 2 ? tune.storm_wind_mul : 1);
 }
 function windX() { return windAmp() * (0.7 * Math.sin(state.t * 0.9) + 0.3 * Math.sin(state.t * 2.3 + 1.1)); } // a slow sway with a lighter gust on top
 function shearAt(wy) { // how far the tower has bent sideways at this height: the lean, the sway and the wind
@@ -355,6 +411,8 @@ function ambient(dt) { // everything that keeps moving whatever the phase: the v
   s.swayV += (-tune.sway_k * s.swayX - tune.sway_damp * s.swayV) * dt; s.swayX += s.swayV * dt;
   if (s.phase === 'play' && s.height > tune.wind_start_floor) s.swayV += windX() * tune.wind_sway * 0.02 * dt; // the wind rocks the whole tower, harder the higher you climb
   if (s.flash > 0) s.flash = Math.max(0, s.flash - dt * 2.2); // the lightning flash fades
+  if (s.hurt > 0) s.hurt = Math.max(0, s.hurt - dt * 2.6);     // the red "you got hit" flash fades
+  if (s.lifeLostT > 0) s.lifeLostT = Math.max(0, s.lifeLostT - dt * 1.5); // the lantern that was lost pulses, then settles
   s.shake *= Math.exp(-dt * 9); if (s.shake < 0.05) s.shake = 0;
   s.scoreShown += (s.score - s.scoreShown) * (1 - Math.exp(-dt * 9)); // the score counts up to its value, like a tally
   if (s.score - s.scoreShown < 0.5) s.scoreShown = s.score;
@@ -392,10 +450,10 @@ function windNow() { // px/s the wind drifts a falling block: it swells in, blow
   return g.dir * tune.gust_push * lvl('hazard') * Math.min(1, g.t / 0.3, (g.dur - g.t) / 0.3 + 0.001);
 }
 function fallStep(b, dt) {
-  const g = zone() === 2 ? tune.gravity * tune.space_gravity_mul : tune.gravity; // Space: blocks fall slower and floatier
+  const g = stage() >= 3 ? tune.gravity * tune.space_gravity_mul : tune.gravity; // Space and Alien: blocks fall slower and floatier
   b.vy += g * dt; b.wy -= b.vy * dt;
   b.wx += windNow() * dt;
-  if (zone() === 2) b.wx += Math.sin(state.t * 0.7) * tune.space_drift * dt; // and drift sideways on the way down
+  if (stage() >= 3) b.wx += Math.sin(state.t * 0.7) * tune.space_drift * dt; // and drift sideways on the way down
   b.ang += (0 - b.ang) * Math.min(1, dt * 16);
   const top = topFloor(), topY = top.wy0 + top.h;
   if (b.wy - b.h / 2 <= topY) resolveLanding(b, top, topY);
@@ -411,6 +469,12 @@ function resolveLanding(b, top, topY) {
   const people = perfect ? tune.people_perfect : (q === 'good' ? tune.people_good : tune.people_sloppy);
   const f = { key: state.floors.length, wx: effX - shearAt(topY + b.h / 2), wy0: topY, w: b.w, h: b.h, kind: b.kind, glow: perfect ? 1 : 0.35, sq: 1, people, cheer: perfect ? 1 : 0 };
   state.floors.push(f); state.height++; state.drops++; state.pop += people;
+  if (!state.beatBest && state.best > 0 && state.height > state.best) { // the moment you climb past your own best: a win feeling, mid-run
+    state.beatBest = true; state.coins += Math.round(tune.coin_per_record);
+    state.banner = { text: 'NEW RECORD!', t: 2.6, big: true }; sfx.roar(); state.flash = Math.max(state.flash, 0.5);
+    pop(f.wx, topY + 96, '+' + Math.round(tune.coin_per_record) + ' coins', C.amberHot, 26);
+    sparks(f.wx, topY + 44, 26, [C.amberHot, C.cream, '#b9f0ff', '#ff9ec7'], 340, -0.3);
+  }
   // combo and score
   const m = state.mods;
   if (perfect) { state.combo++; state.chain += m.chainGain; state.bestCombo = Math.max(state.bestCombo, state.combo); } else if (q === 'sloppy') { state.combo = 0; state.chain = 0; }
@@ -457,7 +521,7 @@ function missBlock(b, offset) {
   const px = b.wx, py = topFloor().wy0 + topFloor().h;
   if (state.net > 0) { state.net--; pop(px, py + 80, 'Net saved it', C.mist, 26); sfx.good(); }
   else {
-    state.lives--; state.shake = Math.max(state.shake, tune.shake_miss);
+    state.lives--; state.shake = Math.max(state.shake, tune.shake_miss); state.hurt = 1; state.lifeLostT = 1;
     pop(px, py + 80, 'Missed', C.coral, 28); sfx.miss(); sfx.fall(); sparks(px, py, 10, [C.coral, '#ff9a8a'], 200);
     spawnFallers(b.wx, b.wy, tune.fallers_miss, dir, b.w); // people thrown clear of the dropped block
     if (state.lives <= 0) { state.phase = 'out'; state.endReason = 'lives'; state.endT = 0; clearHazards(); }
@@ -490,7 +554,9 @@ function openDraft() {
 }
 
 // ---- The flood, birds and gusts ---------------------------------------------------------------
-function zone() { const h = state.height; return h >= tune.zone2_floor ? 2 : (h >= tune.zone1_floor ? 1 : 0); } // 0 City, 1 Storm, 2 Space
+// The climb passes through five worlds: 0 Day city, 1 Desert, 2 Storm night, 3 Space, 4 Alien. Floors come from config.
+function stage() { const h = state.height; return h >= tune.alien_floor ? 4 : h >= tune.space_floor ? 3 : h >= tune.storm_floor ? 2 : h >= tune.desert_floor ? 1 : 0; }
+const WORLD_NAME = ['City', 'Desert', 'Storm', 'Space', 'Alien']; // used for the "you reached ..." banners
 function hazardBlocking() { return !!(state.warn || state.birds.length || (state.debris && state.debris.length)); } // something on screen forcing you to hold the drop
 function tideSpeed() {
   const base = (tune.tide_speed + tune.tide_growth * state.height) * lvl('tide');
@@ -505,11 +571,13 @@ function pushFlood(wx, wy) { // a snap shoves the flood back: the more snaps in 
 }
 function swallowTop(topY) { // the flood reaches the tower top: it costs a life, then it falls back
   const s = state, px = topEffX();
-  s.tideHitT = 1.2; s.tide -= tune.tide_recoil; s.tideBack = 0; s.combo = 0; s.chain = 0;
-  if (s.net > 0) { s.net--; pop(px, topY + 90, 'Net saved it', C.mist, 26); sfx.good(); }
+  s.tideHitT = 1.2; s.tideBack = tune.tide_recoil; s.combo = 0; s.chain = 0; // it recedes over the next moment, not an instant teleport
+  if (s.net > 0) { s.net--; s.tide = topY; pop(px, topY + 90, 'Net saved it', C.mist, 26); sfx.good(); sparks(px, topY, 12, [C.mist, C.cream], 200); }
   else {
-    s.lives--; s.shake = Math.max(s.shake, tune.shake_miss);
-    pop(px, topY + 90, 'Swallowed', C.coral, 28); sfx.flood(); sparks(px, topY, 16, [C.coral, '#8a82b8', C.cream], 240);
+    s.lives--; s.shake = Math.max(s.shake, tune.shake_collapse * 0.8); s.hurt = 1; s.lifeLostT = 1; // a real hit: big shake, red flash, lantern snuffs out
+    s.tide = topY + 26;                                    // the flood surges up over the top so you SEE it swallow the tower
+    pop(px, topY + 100, 'FLOODED!', C.coral, 36); pop(px, topY + 60, '-1 life', C.coral, 24);
+    sfx.flood(); sfx.miss(); sparks(px, topY + 10, 26, [C.coral, '#ff9a8a', '#8a82b8', C.cream], 300);
     if (s.lives <= 0) { s.phase = 'out'; s.endReason = 'tide'; s.endT = 0; s.block = null; clearHazards(); }
   }
   logEvent({ t: s.t, type: 'flood', lives: s.lives });
@@ -525,16 +593,16 @@ function updateTide(dt) {
 }
 function hazardGap() { return (tune.hazard_gap_min + rng() * (tune.hazard_gap_max - tune.hazard_gap_min)) / lvl('hazard'); }
 function startHazard() { // a warning first, so a good player can see it and plan the drop
-  const dir = rng() < 0.5 ? -1 : 1, z = zone();
+  const dir = rng() < 0.5 ? -1 : 1, z = stage();
   const towerTopY = Y(topFloor().wy0 + topFloor().h); // hazards fly at the drop zone / tower top, so they actually matter
   let kind, y, cx = 0;
-  if (z === 2) {                                    // Space: chunks of debris fall past you, with the odd drifting gust
+  if (z >= 3) {                                     // Space / Alien: chunks of debris fall past you, with the odd drifting gust
     kind = rng() < 0.78 ? 'debris' : 'gust';
     cx = X(topEffX()) + (rng() - 0.5) * 260; y = -40; // debris drops from above, near the tower
-  } else if (z === 1) {                             // Storm: gusts and the odd bird (lightning runs on its own timer)
+  } else if (z === 2) {                             // Storm: gusts and the odd bird (lightning runs on its own timer)
     kind = rng() < 0.62 ? 'gust' : 'bird';
     y = towerTopY - (20 + rng() * 90);
-  } else {                                          // City: birds, planes and gusts
+  } else {                                          // Day / Desert: birds, planes and gusts
     if (state.height >= tune.plane_start_floor && rng() < tune.plane_chance) { kind = 'plane'; y = towerTopY - (120 + rng() * 90); }
     else { kind = rng() < 0.5 ? 'bird' : 'gust'; y = towerTopY - (20 + rng() * 90); }
   }
@@ -549,12 +617,21 @@ function launchHazard() {
   const n = lvl('hazard') >= 1.4 ? 2 : 1; // the Harder level sends a pair of birds
   for (let i = 0; i < n; i++) { const by = w.y + (i ? (i % 2 ? 46 : -46) : 0); state.birds.push({ x: w.dir > 0 ? -90 - i * 170 : W + 90 + i * 170, y: by, baseY: by, dir: w.dir, hit: false, twr: false, ph: i * 1.7 }); }
 }
-function enterZone(z) { // a new altitude band: announce it with a roar and a flash
-  state.zone = z;
-  state.banner = { text: ['City', 'Storm zone', 'The void'][z] + '!', t: 2.0 };
-  if (z > 0) { sfx.roar(); state.flash = Math.max(state.flash, 0.5); }
-  if (z === 1) state.lightT = tune.storm_lightning_gap * 0.6;
-  logEvent({ t: state.t, type: 'zone', zone: z });
+function enterStage(z) { // reaching a new world: a big "you reached ..." moment with a coin reward
+  const prev = state.zone; state.zone = z;
+  const ty = topFloor(), wx = topEffX(), wy = ty.wy0 + ty.h;
+  if (z > prev && z > 0) {                                   // climbed up into a new, higher world
+    state.banner = { text: 'REACHED ' + WORLD_NAME[z].toUpperCase() + '!', t: 2.6, big: true };
+    sfx.roar(); state.flash = Math.max(state.flash, 0.6);
+    const reward = Math.round(tune.coin_per_world);
+    state.coins += reward; state.worldsReached = Math.max(state.worldsReached, z);
+    pop(wx, wy + 72, '+' + reward + ' coins', C.amberHot, 26);
+    sparks(wx, wy + 30, 24, [C.amberHot, C.cream, '#b9f0ff', '#ff9ec7'], 330, -0.3);
+  } else {
+    state.banner = { text: WORLD_NAME[z] + '!', t: 1.6 };    // dropped back a world (lost height): a quiet note
+  }
+  if (z === 2) state.lightT = tune.storm_lightning_gap * 0.6; // Storm: start the lightning timer
+  logEvent({ t: state.t, type: 'world', world: z });
 }
 function knockTower(dir, kn, big) { // a hazard clips the standing tower: a shove of lean and sway
   const s = state;
@@ -563,9 +640,9 @@ function knockTower(dir, kn, big) { // a hazard clips the standing tower: a shov
 }
 function updateHazards(dt) {
   const s = state;
-  if (s.zone !== zone()) enterZone(zone());
+  if (s.zone !== stage()) enterStage(stage());
   if (s.kick !== 0) { const d = s.kick * Math.min(1, dt * 8); s.swingPh += d; s.kick -= d; if (Math.abs(s.kick) < 0.001) s.kick = 0; } // a bird's nudge eases into the swing
-  if (zone() === 1) { s.lightT -= dt; if (s.lightT <= 0) { s.lightT = tune.storm_lightning_gap * (0.7 + rng() * 0.6); s.flash = 1; s.shake = Math.max(s.shake, tune.shake_miss * 0.7); s.swayV += (rng() < 0.5 ? -1 : 1) * 2.2; sfx.thunder(); } } // storm lightning
+  if (stage() === 2) { s.lightT -= dt; if (s.lightT <= 0) { s.lightT = tune.storm_lightning_gap * (0.7 + rng() * 0.6); s.flash = 1; s.shake = Math.max(s.shake, tune.shake_miss * 0.7); s.swayV += (rng() < 0.5 ? -1 : 1) * 2.2; sfx.thunder(); } } // storm lightning
   if (s.warn) { s.warn.t -= dt; if (s.warn.t <= 0) launchHazard(); }
   else if (!s.birds.length && !s.gust && !s.debris.length && s.height >= tune.hazard_start_floor) { s.hazT -= dt; if (s.hazT <= 0) startHazard(); }
   const b = s.block, bx = b ? X(b.wx) : 0, by = b ? Y(b.wy) : 0;
@@ -616,8 +693,11 @@ function pickRelic(id) {
 function finishRun() {
   state.newBest = state.height > state.best;
   if (state.newBest) { state.best = state.height; saveBest(state.best); }
+  state.coinsEarned = state.coins + Math.round(state.height * tune.coin_per_floor); // world + record bonuses, plus a coin for every floor climbed
+  state.coinTotal = addCoins(state.coinsEarned);                                     // banked for the upgrade shop (next round)
+  if (state.newBest) { sfx.roar(); const ty = topFloor(), wy = ty.wy0 + ty.h; for (let i = 0; i < 3; i++) sparks(topEffX() + (i - 1) * 70, wy + 20, 16, [C.amberHot, C.cream, '#b9f0ff', '#ff9ec7'], 300, -0.2); }
   state.gained = `Height ${state.height}`; state.overT = 0; scene = 'over';
-  logEvent({ t: state.t, type: 'end', height: state.height, reason: state.endReason });
+  logEvent({ t: state.t, type: 'end', height: state.height, reason: state.endReason, coins: state.coinsEarned });
 }
 function updateEnd(dt) {
   state.endT += dt;
@@ -777,8 +857,8 @@ function drawRelicIcon(id, x, y, s, a = C.amber) { // each relic has its own sil
 
 // ---- Drawing: backdrop, tower, crane, effects, interface -----------------------------------
 // A floating astronaut and a passing spacecraft, drawn in code — the payoff for reaching the void.
-function drawSpaceLife(space, camY) {
-  const a = Math.min(1, (space - 0.25) / 0.5);
+function drawSpaceLife(a, camY) {
+  if (a <= 0.01) return;
   // spacecraft: drifts slowly across the upper sky and wraps around
   const period = 46, u = (state.t % period) / period;
   const sx = -120 + u * (W + 240), sy = 96 + camY * 0.02 + Math.sin(state.t * 0.5) * 6;
@@ -814,52 +894,111 @@ function drawSpaceLife(space, camY) {
   ctx.fillStyle = 'rgba(150,215,255,0.9)'; ctx.beginPath(); ctx.arc(3.4, -11.4, 1.7, 0, 6.28); ctx.fill(); // glint
   ctx.restore();
 }
+// An alien ringed planet and a drifting UFO — the payoff for climbing past space.
+function drawAlienLife(a, camY) {
+  if (a <= 0.01) return;
+  const px = W * 0.74, py = 200 + camY * 0.02, pr = 72;                             // a strange ringed planet, low on the right
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.beginPath(); ctx.arc(px, py, pr * 1.3, 0, 7); ctx.fillStyle = 'rgba(180,90,220,0.12)'; ctx.fill();
+  ctx.beginPath(); ctx.arc(px, py, pr, 0, 7); ctx.fillStyle = '#7b3fa0'; ctx.fill();
+  ctx.beginPath(); ctx.arc(px - pr * 0.3, py - pr * 0.25, pr * 0.9, 0, 7); ctx.fillStyle = '#9a5fc0'; ctx.fill(); // lit side
+  ctx.beginPath(); ctx.arc(px + pr * 0.42, py + pr * 0.22, pr * 0.3, 0, 7); ctx.fillStyle = 'rgba(55,18,88,0.5)'; ctx.fill(); // crater
+  ctx.save(); ctx.translate(px, py); ctx.rotate(-0.4); ctx.scale(1, 0.26);          // the ring
+  ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(230,180,255,0.75)'; ctx.beginPath(); ctx.arc(0, 0, pr * 1.6, 0, 7); ctx.stroke(); ctx.restore();
+  ctx.restore();
+  const period = 38, u = (state.t % period) / period;                              // a saucer drifting across, with a soft beam
+  const ux = -80 + u * (W + 160), uy = 150 + camY * 0.02 + Math.sin(state.t * 0.8) * 10;
+  ctx.save(); ctx.translate(ux, uy); ctx.globalAlpha = a;
+  const beam = 0.3 + 0.2 * Math.sin(state.t * 3);
+  poly([[-10, 6], [10, 6], [34, 92], [-34, 92]], `rgba(150,255,210,${beam * 0.4})`); // tractor beam
+  ctx.beginPath(); ctx.ellipse(0, 6, 46, 14, 0, 0, 7); ctx.fillStyle = '#9fb4c8'; ctx.fill();   // saucer body
+  ctx.beginPath(); ctx.ellipse(0, 3, 22, 14, 0, Math.PI, 0); ctx.fillStyle = '#bfe8ff'; ctx.fill(); // dome
+  for (let i = 0; i < 5; i++) { const lx = -32 + i * 16; ctx.fillStyle = `rgba(150,255,210,${0.5 + 0.5 * Math.sin(state.t * 4 + i)})`; ctx.beginPath(); ctx.arc(lx, 11, 3, 0, 7); ctx.fill(); }
+  ctx.restore();
+}
 function drawBackdrop() {
   const camY = state.cam.y, h = state.height;
-  // two climbing blends: dusk -> night by sky_night_floor, then night -> space by sky_space_floor
-  const night = clamp(h / Math.max(1, tune.sky_night_floor), 0, 1);
-  const space = clamp((h - tune.sky_night_floor) / Math.max(1, tune.sky_space_floor - tune.sky_night_floor), 0, 1);
-  const nTop = '#070726', nMid = '#0c1142', nLow = '#161d55', nHor = '#2c2452';
-  const sTop = '#01010a', sMid = '#02030f', sLow = '#030616', sHor = '#05091f';
-  const top = mix(mix(C.skyTop, nTop, night), sTop, space);
-  const mid = mix(mix(C.skyMid, nMid, night), sMid, space);
-  const low = mix(mix(C.skyLow, nLow, night), sLow, space);
-  const hor = mix(mix(C.skyHorizon, nHor, night), sHor, space);
+  // One climbing position across the five worlds: 0 Day, 1 Desert, 2 Storm, 3 Space, 4 Alien.
+  // Each world holds its own sky through most of its band, then blends across the milestone.
+  const starts = [0, tune.desert_floor, tune.storm_floor, tune.space_floor, tune.alien_floor];
+  let wf = 4;
+  for (let i = 0; i < 4; i++) { if (h < starts[i + 1]) { wf = i + (h - starts[i]) / Math.max(1, starts[i + 1] - starts[i]); break; } }
+  const si = Math.min(3, Math.floor(wf)), ts = smooth(0.55, 1, wf - si); // hold pure, then blend over the top of each band
+  const A = WORLD_SKY[si], B = WORLD_SKY[si + 1];
+  const top = mix(A.top, B.top, ts), mid = mix(A.mid, B.mid, ts), low = mix(A.low, B.low, ts), hor = mix(A.hor, B.hor, ts);
   const g = ctx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, top); g.addColorStop(0.5, mid); g.addColorStop(0.82, low); g.addColorStop(1, hor);
   ctx.fillStyle = g; ctx.fillRect(-40, -40, W + 80, H + 80);
-  const starK = Math.max(night, space); // stars brighten and sharpen the higher you climb
-  for (const s of SKY.stars) { ctx.fillStyle = `rgba(255,243,214,${(0.1 + 0.8 * starK) * (0.6 + 0.4 * Math.sin(state.t * 1.6 + s.p))})`; ctx.fillRect(s.x, s.y, s.s + (space > 0.5 ? 0.5 : 0), s.s); }
-  if (space > 0.2) { // the curve of the world, dropping away below as you leave the atmosphere
-    const er = 920, ecx = W / 2, ecy = H + er - 140 + space * 150;
-    ctx.beginPath(); ctx.arc(ecx, ecy, er + 24, 0, 7); ctx.fillStyle = `rgba(120,200,255,${0.14 * space})`; ctx.fill();
-    ctx.beginPath(); ctx.arc(ecx, ecy, er, 0, 7); ctx.fillStyle = `rgba(18,38,78,${0.92 * space})`; ctx.fill();
-    ctx.lineWidth = 3; ctx.strokeStyle = `rgba(150,215,255,${0.5 * space})`; ctx.stroke();
+
+  // How present each feature is, by world position -------------------------------------------
+  const sunA   = clamp(1 - (wf - 1.25) / 0.7, 0, 1);               // sun: Day high & white -> Desert low & red, gone in Storm
+  const cloudA = clamp(1 - (wf - 0.6) / 0.8, 0, 1);               // bright day clouds fade as the desert warms
+  const mesaA  = clamp(1 - Math.abs(wf - 1) / 0.95, 0, 1);        // desert mesas peak in the Desert band
+  const starsA = clamp((wf - 1.5) / 0.7, 0, 1);                   // stars come out from the Storm up
+  const moonA  = clamp(1 - Math.abs(wf - 2) / 0.95, 0, 1);        // the storm moon
+  const earthA = clamp((wf - 2.4) / 0.6, 0, 1) * clamp(1 - (wf - 3.7) / 0.5, 0, 1); // the world below, in Space
+  const lifeA  = clamp((wf - 2.5) / 0.5, 0, 1) * clamp(1 - (wf - 3.8) / 0.4, 0, 1); // astronaut + spacecraft
+  const alienA = clamp((wf - 3.4) / 0.6, 0, 1);                   // nebula, alien planet, UFO
+  const skyA   = clamp(1 - (wf - 1.1) / 0.9, 0, 1);               // the city skyline fades as you climb past it
+
+  if (starsA > 0.01) for (const s of SKY.stars) { // stars brighten and sharpen with altitude
+    ctx.fillStyle = `rgba(255,243,214,${(0.15 + 0.85 * starsA) * (0.6 + 0.4 * Math.sin(state.t * 1.6 + s.p))})`;
+    ctx.fillRect(s.x, s.y, s.s + (wf > 2.7 ? 0.5 : 0), s.s);
   }
-  if (space > 0.25) drawSpaceLife(space, camY); // a drifting astronaut and a passing spacecraft, up in the void
-  if (night > 0.15) { // the moon rises through the night band, drifting slowly past
-    const mx = W * 0.77, my = 140 + camY * 0.03, ma = Math.min(1, night * 1.25) * (1 - space * 0.45);
-    ctx.save(); ctx.globalAlpha = ma;
-    ctx.beginPath(); ctx.arc(mx, my, 32, 0, 7); ctx.fillStyle = '#f2ead0'; ctx.fill();
-    ctx.globalAlpha = ma * 0.4; ctx.fillStyle = '#d4cab0';
-    ctx.beginPath(); ctx.arc(mx - 10, my - 6, 7, 0, 7); ctx.fill();
-    ctx.beginPath(); ctx.arc(mx + 8, my + 9, 5, 0, 7); ctx.fill();
+  if (sunA > 0.01) { // a bright midday sun that sinks and reddens into the desert sunset
+    const set = clamp(wf, 0, 1), sunx = W * (0.76 - set * 0.26), suny = 96 + set * (H * 0.46) + camY * 0.015, sr = 30 + set * 34;
+    const sunCol = mix('#fff6cf', '#ff7b3c', set);
+    ctx.save(); ctx.globalAlpha = sunA;
+    ctx.beginPath(); ctx.arc(sunx, suny, sr * 2.4, 0, 7); ctx.fillStyle = 'rgba(255,214,150,0.13)'; ctx.fill();
+    ctx.beginPath(); ctx.arc(sunx, suny, sr * 1.5, 0, 7); ctx.fillStyle = 'rgba(255,224,160,0.2)'; ctx.fill();
+    ctx.beginPath(); ctx.arc(sunx, suny, sr, 0, 7); ctx.fillStyle = sunCol; ctx.fill();
     ctx.restore();
   }
-  if (night < 0.95) for (const c of SKY.clouds) { // flat clouds drift low and fade out as night falls
-    const cx = ((c.x + state.t * 6 * c.s) % (W + 300)) - 150, cy = c.y + camY * 0.04, a = 0.16 * (1 - night);
-    rrect(cx, cy, c.w, 22, 11, `rgba(255,170,150,${a})`); rrect(cx + c.w * 0.2, cy - 12, c.w * 0.5, 22, 11, `rgba(255,170,150,${a})`);
+  if (cloudA > 0.01) for (const c of SKY.clouds) { // bright puffy day clouds, drifting
+    const cx = ((c.x + state.t * 6 * c.s) % (W + 300)) - 150, cy = c.y * 0.6 + camY * 0.04;
+    ctx.save(); ctx.globalAlpha = 0.5 * cloudA;
+    rrect(cx, cy, c.w, 26, 13, '#ffffff'); rrect(cx + c.w * 0.18, cy - 16, c.w * 0.5, 30, 15, '#ffffff'); rrect(cx + c.w * 0.46, cy - 8, c.w * 0.42, 26, 13, '#eef4ff');
+    ctx.restore();
   }
-  const lineA = 1 - space; // the skyline: three layers at different speeds, fading as you rise past the city
-  if (lineA > 0.02) for (let li = 0; li < 3; li++) {
+  if (mesaA > 0.01) { // flat-topped desert mesas along the horizon, slight parallax
+    const my = GROUND_Y - 36 + camY * 0.05;
+    ctx.save(); ctx.globalAlpha = mesaA;
+    for (const [mx0, mw, mh] of [[-120, 300, 150], [260, 220, 110], [520, 360, 175], [880, 260, 120], [1100, 320, 150]]) {
+      const x = mx0 - state.cam.x * 0.04;
+      poly([[x, my], [x + mw * 0.12, my - mh], [x + mw * 0.88, my - mh], [x + mw, my]], '#6e3b2b');
+      rect(x, my - mh * 0.5, mw, 5, 'rgba(0,0,0,0.12)');
+    }
+    ctx.restore();
+  }
+  if (moonA > 0.01) { // the moon rises through the night of the storm
+    const mx = W * 0.77, mY = 140 + camY * 0.03;
+    ctx.save(); ctx.globalAlpha = moonA;
+    ctx.beginPath(); ctx.arc(mx, mY, 32, 0, 7); ctx.fillStyle = '#f2ead0'; ctx.fill();
+    ctx.globalAlpha = moonA * 0.4; ctx.fillStyle = '#d4cab0';
+    ctx.beginPath(); ctx.arc(mx - 10, mY - 6, 7, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(mx + 8, mY + 9, 5, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+  if (earthA > 0.01) { // the curve of the world, dropping away below as you leave the atmosphere
+    const er = 920, ecx = W / 2, ecy = H + er - 140 + earthA * 150;
+    ctx.beginPath(); ctx.arc(ecx, ecy, er + 24, 0, 7); ctx.fillStyle = `rgba(120,200,255,${0.14 * earthA})`; ctx.fill();
+    ctx.beginPath(); ctx.arc(ecx, ecy, er, 0, 7); ctx.fillStyle = `rgba(18,38,78,${0.92 * earthA})`; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = `rgba(150,215,255,${0.5 * earthA})`; ctx.stroke();
+  }
+  drawSpaceLife(lifeA, camY);  // a drifting astronaut and a passing spacecraft, up in the void
+  drawAlienLife(alienA, camY); // a ringed planet and a UFO, in the alien sky
+  if (skyA > 0.02) for (let li = 0; li < 3; li++) { // the city skyline: pale by day, warm clay in the desert, dark at night, fading as you climb
     const L = LAYER[li], base = GROUND_Y - 16 + camY * L.f;
     if (base - 240 > H) continue;
-    ctx.globalAlpha = lineA;
+    const dayB = ['#9fb2cf', '#8294b8', '#6b7ca6'][li], desB = ['#b07a54', '#935f44', '#774a36'][li];
+    const col = wf < 1 ? mix(dayB, desB, wf) : mix(desB, L.col, clamp(wf - 1, 0, 1));
+    const winA = 0.12 + 0.45 * clamp(wf - 0.6, 0, 1); // windows light up as the day fades
+    ctx.globalAlpha = skyA;
     for (const b of SKY.layers[li]) {
       const x = b.x - state.cam.x * L.f * 0.3, t2 = base - b.h;
-      rect(x, t2, b.w, b.h + 500, L.col);
-      if (b.roof === 1) poly([[x, t2], [x + b.w / 2, t2 - 22], [x + b.w, t2]], L.col); else if (b.roof === 2) rect(x + b.w / 2 - 1.5, t2 - 26, 3, 26, L.col);
-      ctx.fillStyle = L.win;
+      rect(x, t2, b.w, b.h + 500, col);
+      if (b.roof === 1) poly([[x, t2], [x + b.w / 2, t2 - 22], [x + b.w, t2]], col); else if (b.roof === 2) rect(x + b.w / 2 - 1.5, t2 - 26, 3, 26, col);
+      ctx.fillStyle = `rgba(255,205,135,${winA})`;
       for (let wy = t2 + 12; wy < base - 8; wy += 20) for (let wx = x + 8; wx < x + b.w - 10; wx += 16) if (hash(Math.floor(wx * 7 + wy * 13 + b.win * 1000)) < 28) ctx.fillRect(wx, wy, 5, 8);
     }
     ctx.globalAlpha = 1;
@@ -1014,6 +1153,7 @@ function drawWorld() {
       let bx = W * (0.3 + 0.4 * ((state.lightT * 31) % 1)), by = 0; ctx.moveTo(bx, by);
       for (let i = 0; i < 6; i++) { bx += (((i * 53 + state.height) % 7) - 3) * 22; by += H / 6.5; ctx.lineTo(bx, by); } ctx.stroke(); }
   }
+  if (state.hurt > 0.01) { ctx.fillStyle = `rgba(255,55,55,${0.42 * state.hurt})`; ctx.fillRect(0, 0, W, H); } // a red flash when a life is lost
 }
 function hintNow() {
   if (state.phase !== 'play') return null;
@@ -1054,7 +1194,11 @@ function drawHUD() {
   text(`${Math.round(state.scoreShown)}`, W - 28, 70, 40, C.cream, 'right', 'bold');
   const mult = 1 + state.combo * tune.combo_step * state.mods.comboStep;
   text(state.combo > 0 ? `COMBO x${mult.toFixed(2).replace(/0$/, '')}` : 'COMBO x1', W - 28, 112, 22, state.combo > 0 ? C.amber : C.mist, 'right', 'bold');
-  for (let i = 0; i < Math.max(state.livesMax, state.lives); i++) drawLantern(W - 40 - i * 40, 160, 15, i < state.lives);
+  for (let i = 0; i < Math.max(state.livesMax, state.lives); i++) {
+    const lx = W - 40 - i * 40, lost = i === state.lives && state.lifeLostT > 0; // the lantern that just snuffed out pulses coral
+    if (lost) { ctx.globalAlpha = 0.6 * state.lifeLostT; ctx.fillStyle = C.coral; ctx.beginPath(); ctx.arc(lx, 160, 16 + 26 * (1 - state.lifeLostT), 0, 6.28); ctx.fill(); ctx.globalAlpha = 1; }
+    drawLantern(lx, 160, 15, i < state.lives);
+  }
   // the relic meter: one diamond for each snap in a row the next pick asks for (can be up to 10)
   { const n = state.draftNeed, sp = n > 8 ? 19 : 24, dw = n > 8 ? 7 : 9, one = state.chain === n - 1 && n > 0, beat = one ? 0.6 + 0.4 * Math.sin(state.t * 10) : 1;
     text('RELIC', W - 28 - n * sp - 8, 204, 17, one ? C.amberHot : C.mist, 'right', 'bold');
@@ -1066,10 +1210,22 @@ function drawHUD() {
     text('FLOOD', gx - 1, g0 - 22, 17, hot ? C.coral : C.mist, 'left', 'bold');
     rrect(gx, g0, 14, g1 - g0, 7, 'rgba(255,255,255,0.12)');
     if (k > 0.02) rrect(gx, g1 - (g1 - g0) * k, 14, (g1 - g0) * k, 7, hot ? C.coral : '#8a82b8'); }
+  // the record to beat: a dashed line at your best height, so there's always a target in view
+  if (state.best > state.height && state.height > 0) {
+    const top = topFloor(), topY = top.wy0 + top.h, by = Y((topY / state.height) * state.best);
+    if (by > 72 && by < H - 90) {
+      ctx.save(); ctx.strokeStyle = C.amberHot; ctx.globalAlpha = 0.5 + 0.2 * Math.sin(state.t * 4); ctx.lineWidth = 2; ctx.setLineDash([12, 10]);
+      ctx.beginPath(); ctx.moveTo(60, by); ctx.lineTo(W - 150, by); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 1; text(`BEST ${state.best}`, W - 60, by - 7, 18, C.amberHot, 'right', 'bold'); ctx.restore();
+    }
+  }
   drawWarn();
   const hint = hintNow();
   if (hint) { ctx.font = `bold 28px ${FONT}`; const tw = ctx.measureText(hint.t).width + 36; panel(W / 2 - tw / 2, 108, tw, 44, 'rgba(14,11,40,0.7)', null, 14); text(hint.t, W / 2, 131, 28, hint.c, 'center', 'bold'); }
-  if (state.banner) { text(state.banner.text, W / 2, 200, 40, C.amberHot, 'center', 'bold'); }
+  if (state.banner) { const b = state.banner, big = !!b.big, sz = big ? 54 : 40, yy = big ? 196 : 200;
+    ctx.save(); ctx.font = `bold ${sz}px ${FONT}`; const tw = ctx.measureText(b.text).width;
+    if (big) { ctx.globalAlpha = 0.62 + 0.38 * Math.sin(state.t * 7); panel(W / 2 - tw / 2 - 30, yy - 46, tw + 60, 74, 'rgba(14,11,40,0.78)', C.amberHot, 18, 4); ctx.globalAlpha = 1; }
+    text(b.text, W / 2, yy, sz, C.amberHot, 'center', 'bold'); ctx.restore(); }
   // the lean gauge: the needle leaves the middle as the tower bends; the red ends topple it.
   // shown only where the level asks for it (easy) — Hard and up read lean from the tower's bend,
   // the reddening floors and the danger vignette instead.
@@ -1102,24 +1258,38 @@ function drawDraft() {
   });
   text('Arrows + Space, or click', W / 2, 590, 24, C.mist);
 }
+function drawCoin(x, y, r) { // a little gold coin for the economy readouts
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = '#c87d1e'; ctx.fill();
+  ctx.beginPath(); ctx.arc(x, y, r * 0.82, 0, 7); ctx.fillStyle = '#ffb347'; ctx.fill();
+  ctx.beginPath(); ctx.arc(x, y, r * 0.5, 0, 7); ctx.fillStyle = '#ffd27a'; ctx.fill();
+  ctx.beginPath(); ctx.arc(x - r * 0.3, y - r * 0.3, r * 0.22, 0, 7); ctx.fillStyle = '#fff3d6'; ctx.fill();
+}
 function drawEnd() {
   ctx.fillStyle = 'rgba(14,11,40,0.66)'; ctx.fillRect(0, 0, W, H);
-  const pw = 560, ph = 494, px = (W - pw) / 2, py = 132;
-  panel(px, py, pw, ph, 'rgba(36,29,77,0.96)', C.amber, 22, 4);
-  text({ topple: 'The spire fell', tide: 'The flood won' }[state.endReason] || 'Out of lives', W / 2, py + 52, 46, C.cream, 'center', 'bold');
-  text(`HEIGHT  ·  ${LV_NAME[level].toUpperCase()}`, W / 2, py + 112, 20, C.mist, 'center', 'bold');
-  text(`${state.height}`, W / 2, py + 170, 78, C.amberHot, 'center', 'bold');
-  text(state.newBest ? 'New best!' : `Best ${state.best}`, W / 2, py + 226, 30, state.newBest ? C.amberHot : C.mist, 'center', 'bold');
-  text(`Score ${state.score}`, W / 2, py + 270, 28, C.cream);
-  text(`Best combo x${state.bestCombo}`, W / 2, py + 306, 24, C.mist);
-  if (state.relics.length) { const x0 = W / 2 - (state.relics.length - 1) * 24; state.relics.forEach((id, i) => drawRelicIcon(id, x0 + i * 48, py + 352, 17)); }
-  else text('No relics this time', W / 2, py + 352, 22, C.mist);
+  const pw = 560, ph = 520, px = (W - pw) / 2, py = 118, win = state.newBest;
+  panel(px, py, pw, ph, 'rgba(36,29,77,0.96)', win ? C.amberHot : C.amber, 22, 4);
+  // headline: a win if you beat your best, a clear loss otherwise, with the cause of death beneath
+  if (win) ctx.globalAlpha = 0.72 + 0.28 * Math.sin(state.t * 7);
+  text(win ? 'NEW RECORD!' : 'GAME OVER', W / 2, py + 56, 52, win ? C.amberHot : C.coral, 'center', 'bold');
+  ctx.globalAlpha = 1;
+  text({ topple: 'The spire toppled over', tide: 'The flood took the tower' }[state.endReason] || 'Out of lives', W / 2, py + 94, 22, C.mist, 'center', 'bold');
+  text(`HEIGHT  ·  ${(WORLD_NAME[state.zone] || 'City').toUpperCase()}  ·  ${LV_NAME[level].toUpperCase()}`, W / 2, py + 140, 18, C.mist, 'center', 'bold');
+  text(`${state.height}`, W / 2, py + 198, 76, win ? C.amberHot : C.cream, 'center', 'bold');
+  text(win ? 'Your highest climb yet!' : `Best ${state.best}`, W / 2, py + 246, 26, win ? C.amberHot : C.mist, 'center', 'bold');
+  text(`Score ${state.score}     ·     Best combo x${state.bestCombo}`, W / 2, py + 286, 22, C.cream, 'center');
+  // the economy: what this run earned, and the growing bank it feeds (the shop is coming next)
+  const coinY = py + 330;
+  drawCoin(W / 2 - 150, coinY - 7, 11);
+  text(`+${state.coinsEarned} coins`, W / 2 - 132, coinY, 24, C.amberHot, 'left', 'bold');
+  text(`${state.coinTotal} banked`, W / 2 + 150, coinY, 22, C.mist, 'right');
+  if (state.relics.length) { const x0 = W / 2 - (state.relics.length - 1) * 24; state.relics.forEach((id, i) => drawRelicIcon(id, x0 + i * 48, py + 378, 17)); }
+  else text('No relics this time', W / 2, py + 378, 20, C.mist);
   if (state.overT > 0.3) {
-    text('Space or tap: climb again', W / 2, py + 406, 28, C.amber, 'center', 'bold');
+    text('Space or tap: climb again', W / 2, py + 432, 28, C.amber, 'center', 'bold');
     const r = LEVELS_BTN; panel(r.x, r.y, r.w, r.h, 'rgba(14,11,40,0.5)', C.mist, 14, 2); text('Change level', W / 2, r.y + r.h / 2 + 1, 22, C.mist, 'center', 'bold');
   }
 }
-const LEVELS_BTN = { x: W / 2 - 100, y: 132 + 494 - 62, w: 200, h: 44 }; // the Change level button on the end screen
+const LEVELS_BTN = { x: W / 2 - 100, y: 118 + 520 - 58, w: 200, h: 44 }; // the Change level button on the end screen
 const inRect = (p, r) => p && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 
 // ---- Scenes: title, play, pause, over; figures lists every drawn figure for the outline check ----
@@ -1168,6 +1338,7 @@ const scenes = {
       ctx.save(); ctx.translate(cxs, cys - 8); ctx.rotate(-th); drawFloorShape(0, 23, 130, 46, 'dome', 0.4, 99); ctx.restore();
       text('BABEL STACK', 80, 170, 96, C.cream, 'left', 'bold');
       text('Gravity Guild', 84, 250, 48, C.amberHot, 'left', 'bold');
+      { const coins = loadCoins(); drawCoin(W - 150, 60, 13); text(`${coins} coins`, W - 134, 68, 26, C.amberHot, 'left', 'bold'); } // the bank that the upgrade shop will spend
       text('Tap to drop. Land it dead centre.', 84, 322, 30, C.cream, 'left');
       text('Chain snaps to earn a relic', 84, 364, 26, C.mist, 'left');
       text('Climb faster than the rising flood', 84, 402, 26, C.mist, 'left');
@@ -1219,6 +1390,7 @@ function tick() {
   acc += Math.min(now - last, 0.25); last = now; // a stall never fast-forwards the game
   while (acc >= STEP) { step(); acc -= STEP; }
   ALPHA = acc / STEP; // draw between steps, so the view never judders
+  musicScheduler(); // queue background music on the audio clock, independent of the sim step
   drawFrame();
 }
 function drawFrame() { scenes[scene].draw(); }

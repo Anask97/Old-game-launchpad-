@@ -132,9 +132,12 @@ window.CONFIG = {
   harder_guide: { value: 0, min: 0, max: 2, step: 1 },
   harder_leanview: { value: 0, min: 0, max: 1, step: 1 },
 
-  // ---- Sky: the backdrop climbs from dusk to night to space ---------------------------------
-  sky_night_floor: { value: 12, min: 1, max: 60, step: 1 },       // floor where the dusk has fully turned to night
-  sky_space_floor: { value: 20, min: 5, max: 120, step: 1 },      // floor where the sky has become space (matches the Space zone)
+  // ---- Worlds: the climb passes through themed worlds, each its own sky and surprises --------
+  // Day 1.. -> Desert -> Storm (night) -> Space -> Alien. Reachable on a good run so you SEE them.
+  desert_floor: { value: 5, min: 2, max: 60, step: 1 },           // reach the desert (warm sunset, mesas)
+  storm_floor:  { value: 11, min: 3, max: 80, step: 1 },          // reach the night storm (dark, lightning, hard wind)
+  space_floor:  { value: 18, min: 4, max: 120, step: 1 },         // reach space (low gravity, debris, astronaut)
+  alien_floor:  { value: 28, min: 6, max: 200, step: 1 },         // reach the alien world (strange sky, a UFO)
 
   // ---- Juice and camera ------------------------------------------------------------------
   shake_perfect: { value: 3, min: 0, max: 20, step: 1 },          // px of screen shake
@@ -156,14 +159,20 @@ window.CONFIG = {
   // ---- Wind rocks the tower left and right, harder the higher you climb -------------------
   wind_sway: { value: 2.6, min: 0, max: 10, step: 0.1 },          // how hard the wind pushes the tower's sway at full wind
 
-  // ---- Altitude zones: City -> Storm -> Space, each its own look and surprise -------------
-  zone1_floor: { value: 12, min: 2, max: 80, step: 1 },           // enter the Storm zone (matches the night sky)
-  zone2_floor: { value: 20, min: 4, max: 120, step: 1 },          // enter the Space zone
-  storm_wind_mul: { value: 1.8, min: 1, max: 4, step: 0.1 },      // the Storm zone multiplies the wind
+  // ---- Per-world behaviour (the floors above are where each world begins) -----------------
+  storm_wind_mul: { value: 1.8, min: 1, max: 4, step: 0.1 },      // the Storm world multiplies the wind
   storm_lightning_gap: { value: 5.5, min: 1, max: 20, step: 0.5 },// s between lightning strikes in the Storm
   lightning_knock: { value: 0.22, min: 0, max: 1, step: 0.02 },   // lean a nearby strike adds
   space_gravity_mul: { value: 0.72, min: 0.4, max: 1, step: 0.02 },// blocks fall slower and floatier in Space
   space_drift: { value: 30, min: 0, max: 120, step: 2 },          // px/s the hanging block drifts sideways in Space
   debris_speed: { value: 320, min: 80, max: 700, step: 10 },      // px/s a falling chunk drops in the Space zone
   debris_knock: { value: 0.2, min: 0, max: 1, step: 0.02 },       // lean a falling chunk adds if it clips the tower top
+
+  // ---- Coins and the win / lose feeling --------------------------------------------------
+  coin_per_floor:  { value: 3, min: 0, max: 50, step: 1 },        // coins banked per floor reached, at the end of a run
+  coin_per_world:  { value: 25, min: 0, max: 200, step: 5 },      // bonus coins for reaching a new world
+  coin_per_record: { value: 40, min: 0, max: 300, step: 5 },      // bonus coins for beating your best height
+
+  // ---- Music: a calm background loop that builds with height ------------------------------
+  music_volume: { value: 0.5, min: 0, max: 1, step: 0.05 },       // background music level, relative to the master volume
 };
